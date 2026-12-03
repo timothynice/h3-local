@@ -7,7 +7,7 @@ public final class LibraryLease {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let fd = open(root.appendingPathComponent(".library.lock").path, O_CREAT | O_RDWR, 0o600)
         guard fd >= 0 else { throw H3Error.invalid("Could not open the generation library lock.") }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { close(fd); throw H3Error.invalid("This library is already open in another H3 Local instance. Close that instance before generating here.") }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { close(fd); throw H3Error.invalid("This library is already open in another Stud0Gen instance. Close that instance before generating here.") }
         descriptor = fd
     }
     deinit { flock(descriptor, LOCK_UN); close(descriptor) }
@@ -26,20 +26,70 @@ public struct Generation: Codable, Identifiable, Equatable {
     public var frames: Int
     public var seed: UInt32
     public var mode: String
+    public var modelID: String = "h3"
+    public var negativePrompt: String = ""
+    public var steps: Int = 4
+    public var guidance: Double = 1
+    public var fps: Int = 24
+    public var inputImage: String = ""
+    public var model: GenerationModel { ModelCatalog.model(id: modelID) ?? ModelCatalog.h3 }
+    public var mediaKind: MediaKind { model.mediaKind }
     public var state = "Queued"
     public var detail = "Waiting"
     public var elapsed: Double = 0
     public var output: String = ""
     public var preview: String = ""
     public var thumbnail: String = ""
-    public init(prompt: String, width: Int = 384, height: Int = 256, frames: Int = 56, seed: UInt32 = 42, mode: String = "Fast · 4 steps") {
+    public init(prompt: String, width: Int = 384, height: Int = 256, frames: Int = 56, seed: UInt32 = 42, mode: String = "Fast · 4 steps", modelID: String = "h3", negativePrompt: String = "", steps: Int = 4, guidance: Double = 1, fps: Int = 24, inputImage: String = "") {
         self.prompt = prompt; self.width = width; self.height = height; self.frames = frames; self.seed = seed; self.mode = mode
+        self.modelID = modelID; self.negativePrompt = negativePrompt; self.steps = steps; self.guidance = guidance; self.fps = fps; self.inputImage = inputImage
     }
     public func validate() throws {
-        guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw H3Error.invalid("Describe the video you want to create.") }
+        guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw H3Error.invalid("Describe what you want to create.") }
         guard prompt.utf8.count <= 8000 else { throw H3Error.invalid("Please keep the prompt under 8,000 bytes.") }
-        guard width >= 128, height >= 128, width <= 1280, height <= 1280, width % 32 == 0, height % 32 == 0 else { throw H3Error.invalid("Dimensions must be multiples of 32 between 128 and 1280.") }
-        guard [22, 56, 124].contains(frames) else { throw H3Error.invalid("Choose a supported clip length.") }
+        guard let model = ModelCatalog.model(id: modelID) else { throw H3Error.invalid("Select an available model.") }
+        let maximum = model.backend == .h3 ? 1280 : 2048
+        let multiple = model.backend == .h3 ? 32 : 64
+        guard width >= 128, height >= 128, width <= maximum, height <= maximum, width % multiple == 0, height % multiple == 0 else { throw H3Error.invalid("Dimensions must be multiples of \(multiple) between 128 and \(maximum).") }
+        if model.backend == .h3 {
+            guard [22, 56, 124].contains(frames) else { throw H3Error.invalid("Choose a supported H3 clip length.") }
+        } else if model.mediaKind == .video {
+            let divisor = modelID.hasPrefix("ltx") ? 8 : 4
+            guard frames >= 9, frames <= 257, (frames - 1) % divisor == 0 else { throw H3Error.invalid("This model requires \(divisor)n + 1 frames, between 9 and 257.") }
+        }
+        guard steps >= 1, steps <= 100, guidance.isFinite, guidance >= 0, guidance <= 30 else { throw H3Error.invalid("Use 1–100 steps and guidance between 0 and 30.") }
+        guard (1...60).contains(fps) else { throw H3Error.invalid("Frame rate must be between 1 and 60 fps.") }
+        if !inputImage.isEmpty {
+            guard model.supportsInputImage else { throw H3Error.invalid("This model does not support reference images.") }
+            guard FileManager.default.fileExists(atPath: inputImage) else { throw H3Error.invalid("The reference image is missing. Choose it again.") }
+        }
+    }
+    private enum CodingKeys: String, CodingKey {
+        case id, created, prompt, width, height, frames, seed, mode, state, detail, elapsed, output, preview, thumbnail
+        case modelID, negativePrompt, steps, guidance, fps, inputImage
+    }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        created = try values.decode(Date.self, forKey: .created)
+        prompt = try values.decode(String.self, forKey: .prompt)
+        width = try values.decode(Int.self, forKey: .width)
+        height = try values.decode(Int.self, forKey: .height)
+        frames = try values.decode(Int.self, forKey: .frames)
+        seed = try values.decode(UInt32.self, forKey: .seed)
+        mode = try values.decode(String.self, forKey: .mode)
+        state = try values.decode(String.self, forKey: .state)
+        detail = try values.decode(String.self, forKey: .detail)
+        elapsed = try values.decode(Double.self, forKey: .elapsed)
+        output = try values.decode(String.self, forKey: .output)
+        preview = try values.decode(String.self, forKey: .preview)
+        thumbnail = try values.decode(String.self, forKey: .thumbnail)
+        modelID = try values.decodeIfPresent(String.self, forKey: .modelID) ?? "h3"
+        negativePrompt = try values.decodeIfPresent(String.self, forKey: .negativePrompt) ?? ""
+        steps = try values.decodeIfPresent(Int.self, forKey: .steps) ?? (mode.hasPrefix("Fast") ? 4 : 49)
+        guidance = try values.decodeIfPresent(Double.self, forKey: .guidance) ?? 1
+        fps = try values.decodeIfPresent(Int.self, forKey: .fps) ?? 24
+        inputImage = try values.decodeIfPresent(String.self, forKey: .inputImage) ?? ""
     }
     public func arguments(models: URL, output: URL, ram: Int, vram: Int) -> [String] {
         var args = ["-m", models.appendingPathComponent("h3").path, "-p", prompt, "-s", "\(width),\(height)", "-f", "\(frames)", "-r", "\(seed)", "-l", mode.hasPrefix("Fast") ? "5" : "50", "--ram-budget", "\(ram)", "--vram-budget", "\(vram)", "-o", output.path]

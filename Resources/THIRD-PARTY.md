@@ -24,3 +24,11 @@ stay on your Mac. Model setup connects to Hugging Face/CDN servers; opening a
 website or credit link uses your browser and normal network connection.
 
 - Poppins by the Indian Type Foundry / Google Fonts contributors — SIL Open Font License 1.1. Font files and OFL.txt are bundled in Fonts/.
+
+## Stud0Gen external Draw Things engine
+
+The six additional image/video recipes run through the independently installed
+`draw-things-cli` from https://github.com/drawthingsai/draw-things-community.
+That engine is GPLv3 and is not included in Stud0Gen's application bundle.
+See `LOCAL-ENGINE.md` for the installation and distribution boundary. Existing
+model weights and custom model metadata retain their upstream licenses.

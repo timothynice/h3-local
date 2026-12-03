@@ -7,3 +7,9 @@ website/public/downloads/
 evidence/
 .playwright/
 output/playwright/
+
+output/
+
+__pycache__/
+
+*.py[cod]

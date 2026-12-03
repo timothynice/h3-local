@@ -1,87 +1,102 @@
-# H3 Local
+# Stud0Gen
 
-A native SwiftUI Mac workspace for MiniMax H3, by **Timothy Nice**. Independent
-of MiniMax and the upstream runtime authors.
+A native SwiftUI Mac workspace for local image and video generation, by
+**Timothy Nice**. Built from H3 Local, with the slate, white and yellow Studi0
+identity, a shared media library and a separate local inference process.
 
-## Requirements
+## Included model recipes
 
-- Apple silicon, **macOS 26 or later**. This release includes dependencies built
-  for macOS 26 and deliberately does not claim compatibility with older systems.
-- At least 48 GB unified memory; 64 GB or more recommended. Tested on an M4 Max
-  with 64 GB. Larger presets are experimental and substantially slower.
-- Approximately 128 GB of model storage, plus **45 GiB free scratch space** after
-  installation. A fast external SSD can hold models and scratch files.
-- Internet for initial downloads only. No Python, Homebrew, account, paid API,
-  or hosted inference service required by the installed application.
-- Model license eligibility. The **US, EU, UK and Republic of Korea require
-  separate authorization from MiniMax**. See the full bundled model license.
-  The application is MIT licensed; this does not grant rights to model weights.
+Stud0Gen reuses these existing Draw Things downloads without converting or
+copying their checkpoint weights:
 
-## Install and use
+- LTX-2.3 22B [distilled] 1.1
+- LTX-2.3 22B [distilled] 1.1 (8-bit S)
+- ERNIE Image Turbo 1.0 (8-bit S)
+- Wan 2.2 TI2V 5B (8-bit)
+- SDXL Base v1.0 (8-bit)
+- FLUX.2 [klein] 9B KV (8-bit S)
 
-1. Open the signed/notarized DMG and drag **H3 Local** to Applications.
-2. Open Model setup. Select the parent folder containing `h3/` and `adapters/`.
-   Existing model files can be reused. Select an empty folder to download them.
-3. Download / repair models, or Verify existing files. Downloads resume after
-   interruption; pinned upstream revisions and SHA-256 hashes validate weights.
-4. Enter a prompt, select a resolution and clip length, and Generate video.
-   Start with 384 × 256, 56 frames, Fast · 4 steps. Allow several minutes for
-   initial text encoding and model loading. The app prevents idle system sleep
-   during a generation; closing the lid or manually sleeping the Mac can still
-   interrupt work.
+The original MiniMax H3 native engine remains available. Model support is a
+specific recipe including companion encoders and VAE files; arbitrary `.ckpt`
+files are not assumed interchangeable. See [LOCAL-ENGINE.md](LOCAL-ENGINE.md).
 
-Each generation saves its prompt, seed, settings, original WebM, MP4 preview,
-poster and runtime log in `~/Library/Application Support/H3 Local/`. Search the
-library, reuse settings, export videos or Show in Finder. Past MP4 files can be
-imported; their unavailable generation parameters are not reconstructed. Deleting
-a generation moves its folder to macOS Trash. Quitting during a task requires
-confirmation; unfinished jobs are marked Interrupted next launch, never retried
-automatically.
+## Use
 
-Base · 49 steps is experimental: it is the original 50-point schedule, far slower
-than the four-step adapter, and has not been fully rerendered after the paging
-fix. The default four-step route is the locally validated path.
+Requires Apple silicon and macOS 26+. The current validation machine is an
+M4 Max with 64 GB unified memory. Hardware and storage requirements vary by
+model; H3 specifically requires 48 GB+ memory, approximately 128 GB of model
+files and 45 GiB free scratch space. Larger video presets can take minutes or
+longer and need substantially more memory.
 
-## Privacy
+1. Run `scripts/setup-draw-things.sh` once to install the pinned official local
+   Draw Things CLI separately from the application. No Python or Homebrew needed.
+2. Build with `scripts/build-app.sh` and open `release/Stud0Gen.app`.
+3. In Model setup, choose the folder holding the existing Draw Things models
+   (on this Mac, `/Volumes/Fast HD/AIModels`). Keep the external drive mounted.
+4. Choose a model, write a prompt, set the canvas and Generate. Supported models
+   also accept a reference image. Controls change for images and videos.
+5. Reuse settings, import images/MP4s, export results or show them in Finder.
 
-No telemetry, accounts or upload service. Prompts and videos stay on the Mac.
-Setup downloads directly from Hugging Face/CDN servers. Credit/license links
-open your browser. The marketing site uses Vercel. See the site
-privacy page for details.
+The Draw Things application does not need to be open. The CLI runs explicitly
+with local, offline and no-download flags. It uses existing local custom model
+metadata for community variants; see the engine notes before moving that data.
 
-## Build
+Prompts, settings, reference inputs, PNG/MP4 outputs, thumbnails and runtime logs
+are saved in `~/Library/Application Support/Stud0Gen/`. On first launch, existing
+H3 Local history and media are copied into the new library; the original library
+is preserved. Missing external weights are reported rather than downloaded
+silently. H3 has its own resumable download/verification flow with pinned
+revisions and hashes. Deleting a library item moves its folder to macOS Trash.
 
-Requires Xcode command-line tools and Swift 6. App code uses Swift 5 language mode
-for compatibility with framework delegate APIs. `swift test` runs core tests.
-`swift build -c release` builds the native app executable.
+## Automation
 
-Build the patched runtime from the pinned source and patches under `patches/`
-using `scripts/build-runtime.sh`. It checks out the upstream repo and recursively
-fetches its pinned submodules. `scripts/build-app.sh` looks in
-`vendor/h3-ncnn-vulkan` by default; set `H3LOCAL_RUNTIME_ROOT` to use a different
-checkout.
+Stud0Gen includes a JSON control helper and an optional MCP adapter for Codex
+and Claude. Agents can list model recipes, check readiness, queue requests,
+monitor progress, wait in bounded intervals, cancel a job and collect local
+output paths. The native app owns the queue, generation and saved library.
+There is no listening network port or inference API account.
 
-`scripts/build-ffmpeg.sh` builds the unmodified FFmpeg 8.0.1 source archive with
-only the codecs and muxers needed for preview conversion. GPL/nonfree components
-and network access are disabled. The app invokes FFmpeg as a separate executable.
-The exact source archive is included with the application and source release.
+```sh
+/Applications/Stud0Gen.app/Contents/MacOS/Stud0GenControl models
+/Applications/Stud0Gen.app/Contents/MacOS/Stud0GenControl doctor
+/Applications/Stud0Gen.app/Contents/MacOS/Stud0GenControl generate --request shot.json
+```
 
-`scripts/build-app.sh` assembles the app, relocates OpenMP into the bundle and
-signs nested executables and libraries before signing the app. Set your own
-Developer ID identity in the script. Notarization requires your own Apple
-credentials; no credentials are stored in this repository or release.
+For a short `stud0gen` command, run `scripts/install-agent-tools.sh` after
+installing the app. `scripts/connect-agents.py --codex --claude-code --claude-desktop` registers the optional MCP adapter with installed clients,
+preserving unrelated server settings. Restart existing agent sessions to load
+new MCP tools; Claude may request its normal project-server approval.
 
-The ExFAT initialization patch is enabled with `NCNN_INITIALIZE_WEIGHT_FILE=1`.
-The app uses 16 GiB process / 24 GiB Vulkan budgets, a scratch folder on the model
-drive, and strips diagnostic/cache environment overrides. Model bytes are never
-modified. Runtime comparison evidence is summarized in `VALIDATION.md`.
+See [the agent guide](docs/agent-control.md) for request schemas, safe waiting,
+reference-image workflows, MCP setup and the reproducible trailer workflow.
+The helper is a native executable; only the optional MCP adapter needs Python 3.
+Trailer editing additionally uses Pillow and FFmpeg on the development machine; those tools are not bundled.
 
-## Credits and licenses
+## Privacy and licenses
 
-See [THIRD-PARTY.md](Resources/THIRD-PARTY.md). MiniMax, nihui, Tencent/ncnn,
-the pi-H3 authors, Khronos/MoltenVK, LLVM, FFmpeg and the codec/library contributors
-made this possible. Complete third-party licenses are bundled in the app.
+No telemetry, accounts, uploads or generation credits. Setup downloads the
+engine from GitHub and H3 weights from Hugging Face; generation stays local.
+Credits/license links open in the browser. The marketing website is https://h3-local.vercel.app/.
 
-Report bugs or suspected misuse using the project's GitHub issue tracker. Include
-the app version, Mac model, selected preset and relevant log excerpt, removing
-private prompts and paths before posting.
+The application is MIT licensed. The separately installed Draw Things engine is
+GPLv3 and is not bundled in the app. Model licenses remain separate; H3 has
+regional authorization requirements. See [LOCAL-ENGINE.md](LOCAL-ENGINE.md) and
+[THIRD-PARTY.md](Resources/THIRD-PARTY.md) for engine and redistribution details.
+
+## Development
+
+Swift 6 and Xcode command-line tools are required. `swift test` exercises model
+recipes, legacy history decoding, validation, library protection and process
+handling. `swift build -c release` builds the `Stud0Gen` executable. Internal
+Swift targets retain their H3 names to keep source and test imports stable.
+
+`scripts/build-app.sh` assembles and Developer ID signs the app. It uses a source
+H3 runtime at `H3LOCAL_RUNTIME_ROOT`, or reuses the matching helper, frameworks
+and notices from `/Applications/H3 Local.app`. Set `H3LOCAL_LEGACY_APP` for another
+location. The signing identity is configured in the script. No credentials are
+stored here. Public release packaging and notarization follow [the save workflow](docs/save-workflow.md).
+
+To rebuild H3 itself, use `scripts/build-runtime.sh` with the pinned upstream
+source and patches in `patches/`. FFmpeg source/build instructions are retained
+in the bundle. The original H3 runtime comparison and measured limitations are
+recorded in [VALIDATION.md](VALIDATION.md).

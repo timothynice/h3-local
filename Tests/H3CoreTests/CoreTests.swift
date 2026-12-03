@@ -40,4 +40,38 @@ final class CoreTests: XCTestCase {
         try Data("invalid json".utf8).write(to: store.index)
         XCTAssertThrowsError(try store.load()); XCTAssertEqual(try String(contentsOf: store.index, encoding: .utf8), "invalid json")
     }
+    func testLegacyHistoryDecodesAsH3() throws {
+        let original = Generation(prompt: "Original H3", mode: "Base · 49 steps")
+        let encoded = try JSONEncoder().encode(original)
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        for key in ["modelID", "negativePrompt", "steps", "guidance", "fps", "inputImage"] { legacy.removeValue(forKey: key) }
+        let restored = try JSONDecoder().decode(Generation.self, from: JSONSerialization.data(withJSONObject: legacy))
+        XCTAssertEqual(restored.modelID, "h3")
+        XCTAssertEqual(restored.steps, 49)
+        XCTAssertEqual(restored.mediaKind, .video)
+        XCTAssertEqual(restored.output, original.output)
+    }
+    func testModelCatalogHasSixDownloadedRecipesAndH3() {
+        XCTAssertEqual(ModelCatalog.all.count, 7)
+        XCTAssertEqual(Set(ModelCatalog.all.map(\.id)).count, 7)
+        XCTAssertEqual(ModelCatalog.all.filter { $0.mediaKind == .image }.count, 3)
+        for model in ModelCatalog.all {
+            let job = Generation(prompt: "A test scene", width: model.defaultWidth, height: model.defaultHeight, frames: model.defaultFrames, modelID: model.id, steps: model.defaultSteps, guidance: model.defaultGuidance, fps: model.fps)
+            XCTAssertNoThrow(try job.validate(), model.name)
+        }
+    }
+    func testFrameConstraintsFollowSelectedVideoModel() {
+        XCTAssertThrowsError(try Generation(prompt: "Sky", frames: 50, modelID: "ltx23-distilled").validate())
+        XCTAssertNoThrow(try Generation(prompt: "Sky", frames: 49, modelID: "ltx23-distilled").validate())
+        XCTAssertThrowsError(try Generation(prompt: "Sky", frames: 50, modelID: "wan22-ti2v").validate())
+        XCTAssertNoThrow(try Generation(prompt: "Sky", frames: 53, modelID: "wan22-ti2v").validate())
+        XCTAssertThrowsError(try Generation(prompt: "Sky", modelID: "unavailable").validate())
+    }
+    func testImageHistoryPreservesModelAndSettings() throws {
+        let image = Generation(prompt: "A print", width: 1024, height: 1024, frames: 1, modelID: "ernie-turbo", negativePrompt: "blurry", steps: 8, guidance: 1)
+        XCTAssertNoThrow(try image.validate())
+        XCTAssertEqual(image.mediaKind, .image)
+        XCTAssertEqual(try JSONDecoder().decode(Generation.self, from: JSONEncoder().encode(image)), image)
+    }
+
 }

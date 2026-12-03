@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "stud0gen": {
+      "command": "python3",
+      "args": ["scripts/stud0gen-mcp.py"]
+    }
+  }
+}

@@ -16,7 +16,7 @@ final class StudioTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
         let preferences = UserDefaults(suiteName: "H3LocalTests.\(UUID())")!
         preferences.set(root.path, forKey: "modelRoot"); preferences.set(true, forKey: "licensed")
-        let studio = Studio(resources: resources, libraryRoot: root.appendingPathComponent("Library"), preferences: preferences)
+        let studio = Studio(resources: resources, libraryRoot: root.appendingPathComponent("Library"), preferences: preferences, scratchReserveBytes: 0)
         return (studio, root)
     }
     @MainActor func waitUntil(_ condition: @escaping () -> Bool) async throws {
@@ -47,11 +47,11 @@ final class StudioTests: XCTestCase {
         var job = Generation(prompt: "Sky"); job.state = "Generating"
         try studio.library.save([job])
         studio.lease = nil
-        let recovered = Studio(resources: studio.resources, libraryRoot: studio.library.root, preferences: studio.preferences)
+        let recovered = Studio(resources: studio.resources, libraryRoot: studio.library.root, preferences: studio.preferences, scratchReserveBytes: 0)
         XCTAssertEqual(recovered.items.first?.state, "Interrupted")
         recovered.lease = nil
         try Data("corrupt".utf8).write(to: studio.library.index)
-        let broken = Studio(resources: studio.resources, libraryRoot: studio.library.root, preferences: studio.preferences)
+        let broken = Studio(resources: studio.resources, libraryRoot: studio.library.root, preferences: studio.preferences, scratchReserveBytes: 0)
         XCTAssertNotNil(broken.error); broken.start()
         XCTAssertEqual(try String(contentsOf: studio.library.index, encoding: .utf8), "corrupt")
     }
@@ -72,7 +72,7 @@ final class StudioTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: entry).write(to: original.resources.appendingPathComponent("models.json"))
         try known.prefix(128).write(to: root.appendingPathComponent("upstream-license.partial"))
         original.lease = nil
-        let studio = Studio(resources: original.resources, libraryRoot: original.library.root, preferences: original.preferences)
+        let studio = Studio(resources: original.resources, libraryRoot: original.library.root, preferences: original.preferences, scratchReserveBytes: 0)
         studio.verifyModels(download: true); try await waitUntil { !studio.downloading }
         XCTAssertNil(studio.error); XCTAssertEqual(studio.downloadFraction, 1)
         XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("upstream-license")), known)

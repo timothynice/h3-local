@@ -11,6 +11,38 @@ import H3Core
     @Published var frames = 56
     @Published var mode = "Fast · 4 steps"
     @Published var seed = "42"
+    @Published var modelID = "sdxl"
+    @Published var negativePrompt = ""
+    @Published var steps = 25
+    @Published var guidance = 7.0
+    @Published var inputImage = ""
+    @Published var modelsRoot: String { didSet { preferences.set(modelsRoot, forKey: "drawThingsModelsRoot") } }
+    var models: [GenerationModel] { ModelCatalog.all }
+    var model: GenerationModel { ModelCatalog.model(id: modelID) ?? ModelCatalog.h3 }
+    var engineAvailable: Bool { DrawThingsRunner.executable(resources: resources) != nil }
+    func modelStatus(_ model: GenerationModel) -> String {
+        if model.backend == .h3 { return ready ? "Installed" : "Setup needed" }
+        let root = URL(fileURLWithPath: modelsRoot)
+        let missing = model.missingFiles(in: root)
+        return missing.isEmpty ? "Installed" : "Missing \(missing.count) files"
+    }
+    func selectModel(_ id: String) {
+        modelID = id
+        preferences.set(id, forKey: "selectedModel")
+        let choice = model
+        resolution = "\(choice.defaultWidth) × \(choice.defaultHeight)"
+        frames = choice.defaultFrames; steps = choice.defaultSteps; guidance = choice.defaultGuidance
+        inputImage = ""
+    }
+    func chooseDrawThingsModels() {
+        let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false
+        panel.message = "Choose the folder containing your downloaded generation models."
+        if panel.runModal() == .OK, let url = panel.url { modelsRoot = url.path }
+    }
+    func chooseInputImage() {
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [.png, .jpeg, .webP, .tiff]
+        if panel.runModal() == .OK, let url = panel.url { inputImage = url.path }
+    }
     @Published var modelRoot: String { didSet { preferences.set(modelRoot, forKey: "modelRoot") } }
     @Published var logs = ""
     @Published var error: String?
@@ -30,10 +62,12 @@ import H3Core
     var hashTask: Task<String, Error>?
     var startTime = Date()
     var timer: Timer?
+    var controlTimer: Timer?
     let library: LibraryStore
     let resources: URL
     let manifest: [ModelFile]
     let preferences: UserDefaults
+    let scratchReserveBytes: Int64
     var logFile: FileHandle?
     var pendingLog = ""
     var activeID: UUID?
@@ -47,27 +81,51 @@ import H3Core
         let url = root.appendingPathComponent(file.path)
         return (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) == Int(file.size)
     } }
-    init(resources suppliedResources: URL? = nil, libraryRoot: URL? = nil, preferences: UserDefaults = .standard) {
+    init(resources suppliedResources: URL? = nil, libraryRoot: URL? = nil, preferences: UserDefaults = .standard, scratchReserveBytes: Int64 = 45 * 1024 * 1024 * 1024) {
         self.preferences = preferences
+        self.scratchReserveBytes = scratchReserveBytes
         resources = suppliedResources ?? Bundle.main.resourceURL ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources")
         manifest = (try? JSONDecoder().decode([ModelFile].self, from: Data(contentsOf: resources.appendingPathComponent("models.json")))) ?? []
-        let override = ProcessInfo.processInfo.environment["H3LOCAL_LIBRARY"]
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("H3 Local")
+        let override = ProcessInfo.processInfo.environment["STUD0GEN_LIBRARY"] ?? ProcessInfo.processInfo.environment["H3LOCAL_LIBRARY"]
+        let applicationSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let support = applicationSupport.appendingPathComponent("Stud0Gen")
+        let previous = applicationSupport.appendingPathComponent("H3 Local")
         library = LibraryStore(root: libraryRoot ?? override.map { URL(fileURLWithPath: $0) } ?? support)
-        modelRoot = preferences.string(forKey: "modelRoot") ?? ""
+        modelsRoot = preferences.string(forKey: "drawThingsModelsRoot") ?? "/Volumes/Fast HD/AIModels"
+        modelRoot = preferences.string(forKey: "modelRoot") ?? (UserDefaults.standard.persistentDomain(forName: "com.timothynice.h3local")?["modelRoot"] as? String) ?? ""
+        do { lease = try LibraryLease(root: library.root) } catch { libraryHealthy = false; self.error = error.localizedDescription }
+        if libraryHealthy, libraryRoot == nil, override == nil, !FileManager.default.fileExists(atPath: library.index.path), FileManager.default.fileExists(atPath: previous.appendingPathComponent("generations.json").path) {
+            do {
+                // Copy first; the previous app's library and files remain intact.
+                try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+                let generations = previous.appendingPathComponent("Generations")
+                if FileManager.default.fileExists(atPath: generations.path), !FileManager.default.fileExists(atPath: support.appendingPathComponent("Generations").path) {
+                    try FileManager.default.copyItem(at: generations, to: support.appendingPathComponent("Generations"))
+                }
+                var migrated = try LibraryStore(root: previous).load()
+                for i in migrated.indices {
+                    for key in [\Generation.output, \Generation.preview, \Generation.thumbnail, \Generation.inputImage] {
+                        let path = migrated[i][keyPath: key]
+                        if path.hasPrefix(previous.path + "/") { migrated[i][keyPath: key] = support.path + path.dropFirst(previous.path.count) }
+                    }
+                }
+                try library.save(migrated)
+            } catch { libraryHealthy = false; self.error = "Could not copy the previous H3 library: \(error.localizedDescription)" }
+        }
         if modelRoot.isEmpty && suppliedResources == nil {
             let existing = "/Volumes/Fast HD/AIModels/h3-ncnn"
             if FileManager.default.fileExists(atPath: existing + "/h3/NOTICE") { modelRoot = existing }
         }
-        do { lease = try LibraryLease(root: library.root) } catch { libraryHealthy = false; self.error = error.localizedDescription }
         do { items = try library.load() } catch { libraryHealthy = false; self.error = "Could not read the generation library: \(error.localizedDescription). Your files have been preserved. Repair or move generations.json in the library folder before relaunching." }
         if libraryHealthy {
             for i in items.indices where ["Generating", "Converting", "Queued"].contains(items[i].state) {
                 items[i].state = "Interrupted"; items[i].detail = "The app closed before this generation completed. Reuse its settings to try again."
             }
         }
+        selectModel(suppliedResources == nil ? (preferences.string(forKey: "selectedModel") ?? "flux2-klein") : "h3")
         selected = items.first?.id
         persist()
+        startAgentControl()
     }
     func persist() { guard libraryHealthy else { return }; do { try library.save(items) } catch { self.error = "Could not save history: \(error.localizedDescription)" } }
     func chooseModels() {
@@ -78,14 +136,16 @@ import H3Core
         }
     }
     func missingDescription() -> String {
-        guard !manifest.isEmpty else { return "The model manifest is missing. Reinstall H3 Local." }
+        guard !manifest.isEmpty else { return "The model manifest is missing. Reinstall Stud0Gen." }
         let missing = manifest.filter { (try? root.appendingPathComponent($0.path).resourceValues(forKeys: [.fileSizeKey]).fileSize) != Int($0.size) }
         return missing.isEmpty ? "All \(manifest.count) required files found. Use Verify to check weight hashes." : "\(missing.count) files need downloading or repair."
     }
     func reuse(_ item: Generation) {
+        modelID = item.modelID; negativePrompt = item.negativePrompt; steps = item.steps; guidance = item.guidance; inputImage = item.inputImage
         prompt = item.prompt; resolution = "\(item.width) × \(item.height)"; frames = item.frames; seed = "\(item.seed)"; mode = item.mode
     }
-    func append(_ text: String) {
+    func append(_ raw: String) {
+        let text = raw.replacingOccurrences(of: "\u{001B}\\[[0-9;?]*[ -/]*[@-~]", with: "", options: .regularExpression).replacingOccurrences(of: "\r", with: "\n")
         logs += text
         if logs.count > 100_000 { logs = String(logs.suffix(80_000)) }
         if let data = text.data(using: .utf8) { try? logFile?.write(contentsOf: data) }
@@ -94,45 +154,71 @@ import H3Core
         for line in parts.dropLast() {
             var stage = RuntimeProgress.stage(line)
             if line.hasPrefix("DiT ") && line.contains("/") { stage = "Generating · " + line }
+            if line.contains("Sampling") { stage = line.trimmingCharacters(in: .whitespacesAndNewlines) }
+            else if line.contains("Processing") { stage = "Encoding and loading model · " + line.trimmingCharacters(in: .whitespacesAndNewlines) }
+            else if line.contains("Finishing") { stage = "Saving generated media" }
             if line.hasPrefix("loading ") { stage = "Loading " + line.dropFirst(8) }
             if let stage, let i = items.firstIndex(where: { $0.id == activeID }) { items[i].detail = stage }
         }
     }
-    func start() {
-        guard libraryHealthy else { error = "Repair the generation library before starting a new video."; return }
+    func start(requested: Generation? = nil) {
+        guard libraryHealthy else { error = "Repair the generation library before starting a new generation."; return }
         guard !busy, !downloading, !checking else { return }
         do {
-            guard !manifest.isEmpty, ready else { setup = true; throw H3Error.invalid(missingDescription()) }
-            let dimensions = resolution.components(separatedBy: " × ").compactMap(Int.init)
-            guard dimensions.count == 2, let number = UInt32(seed) else { throw H3Error.invalid("Seed must be a whole number from 0 to 4,294,967,295.") }
-            var job = Generation(prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines), width: dimensions[0], height: dimensions[1], frames: frames, seed: number, mode: mode)
+            if let requested { reuse(requested) }
+            if model.backend == .h3 {
+                guard !manifest.isEmpty, ready else { setup = true; throw H3Error.invalid(missingDescription()) }
+            } else {
+                guard engineAvailable else { setup = true; throw H3Error.invalid("Open Model setup and install the local inference engine first.") }
+                guard modelStatus(model) == "Installed" else { setup = true; throw H3Error.invalid("Some files for \(model.name) are missing. Choose your downloaded model folder in Model setup.") }
+            }
+            let dimensions = resolution.components(separatedBy: CharacterSet(charactersIn: "×xX*")).compactMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            guard dimensions.count == 2 else { throw H3Error.invalid("Enter a canvas as width × height, for example 1024 × 1024.") }
+            guard let number = UInt32(seed) else { throw H3Error.invalid("Seed must be a whole number from 0 to 4,294,967,295.") }
+            var job = Generation(prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines), width: dimensions[0], height: dimensions[1], frames: frames, seed: number, mode: mode, modelID: modelID, negativePrompt: negativePrompt, steps: steps, guidance: guidance, fps: model.fps, inputImage: inputImage)
+            if let requested { job.id = requested.id }
             try job.validate()
+            if model.backend == .h3 {
             let memory = ProcessInfo.processInfo.physicalMemory / (1024 * 1024 * 1024)
             guard memory >= 48 else { throw H3Error.invalid("This release requires at least 48 GB of unified memory. The tested configuration is an M4 Max with 64 GB or more.") }
             let scratch = root.appendingPathComponent("work", isDirectory: true)
             try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
             let free = (try FileManager.default.attributesOfFileSystem(forPath: scratch.path)[.systemFreeSize] as? NSNumber)?.int64Value ?? 0
-            guard free >= 45 * 1024 * 1024 * 1024 else { throw H3Error.invalid("The model drive needs at least 45 GiB of free scratch space.") }
+            guard free >= scratchReserveBytes else { throw H3Error.invalid("The model drive needs at least 45 GiB of free scratch space.") }
+            }
             let folder = library.root.appendingPathComponent("Generations/\(job.id.uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            job.output = folder.appendingPathComponent("video.webm").path
-            job.preview = folder.appendingPathComponent("video.mp4").path
+            if !job.inputImage.isEmpty {
+                let original = URL(fileURLWithPath: job.inputImage)
+                let saved = folder.appendingPathComponent("input.\(original.pathExtension)")
+                try FileManager.default.copyItem(at: original, to: saved)
+                job.inputImage = saved.path
+            }
+            job.output = folder.appendingPathComponent(model.backend == .h3 ? "video.webm" : (model.mediaKind == .image ? "image.png" : "video.mp4")).path
+            job.preview = model.backend == .h3 ? folder.appendingPathComponent("video.mp4").path : job.output
             job.thumbnail = folder.appendingPathComponent("poster.jpg").path
-            job.state = "Generating"; job.detail = "Starting local runtime"
-            let runtime = resources.appendingPathComponent("bin/h3-ncnn-vulkan")
-            guard FileManager.default.isExecutableFile(atPath: runtime.path) else { throw H3Error.invalid("The bundled runtime is missing. Reinstall H3 Local.") }
-            let task = Process(); task.executableURL = runtime
-            task.arguments = job.arguments(models: root, output: URL(fileURLWithPath: job.output), ram: 16384, vram: 24576)
-            var env = ProcessInfo.processInfo.environment
-            for key in Array(env.keys) where key.hasPrefix("H3_") || key.hasPrefix("NCNN_") || key.hasPrefix("DYLD_") { env.removeValue(forKey: key) }
-            env["H3_WEIGHT_TMPDIR"] = scratch.path; env["TMPDIR"] = scratch.path
-            env["NCNN_INITIALIZE_WEIGHT_FILE"] = "1"; env["MVK_CONFIG_LOG_LEVEL"] = "1"
-            task.environment = env; task.currentDirectoryURL = folder
+            job.state = "Generating"; job.detail = "Starting \(model.name)"
+            let task: Process
+            if model.backend == .h3 {
+                let runtime = resources.appendingPathComponent("bin/h3-ncnn-vulkan")
+                guard FileManager.default.isExecutableFile(atPath: runtime.path) else { throw H3Error.invalid("The bundled H3 runtime is missing.") }
+                task = Process(); task.executableURL = runtime
+                task.arguments = job.arguments(models: root, output: URL(fileURLWithPath: job.output), ram: 16384, vram: 24576)
+                let scratch = root.appendingPathComponent("work", isDirectory: true)
+                var env = ProcessInfo.processInfo.environment
+                for key in Array(env.keys) where key.hasPrefix("H3_") || key.hasPrefix("NCNN_") || key.hasPrefix("DYLD_") { env.removeValue(forKey: key) }
+                env["H3_WEIGHT_TMPDIR"] = scratch.path; env["TMPDIR"] = scratch.path
+                env["NCNN_INITIALIZE_WEIGHT_FILE"] = "1"; env["MVK_CONFIG_LOG_LEVEL"] = "1"
+                task.environment = env
+            } else {
+                task = try DrawThingsRunner.makeProcess(job: job, models: URL(fileURLWithPath: modelsRoot), output: URL(fileURLWithPath: job.output), resources: resources)
+            }
+            task.currentDirectoryURL = folder
             logs = ""; pendingLog = ""; wasCancelled = false; activeID = job.id; selected = job.id
             let logURL = folder.appendingPathComponent("runtime.log")
             FileManager.default.createFile(atPath: logURL.path, contents: nil); logFile = try FileHandle(forWritingTo: logURL)
             items.insert(job, at: 0); busy = true; startTime = Date(); persist()
-            power = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Generating a local H3 video")
+            power = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Generating locally with Stud0Gen")
             timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in Task { @MainActor in
                 guard let self, let i = self.items.firstIndex(where: { $0.id == self.activeID }) else { return }
                 self.items[i].elapsed = Date().timeIntervalSince(self.startTime)
@@ -164,9 +250,20 @@ import H3Core
         guard code == 0, let job = active, FileManager.default.fileExists(atPath: job.output) else {
             finish("Failed", "Runtime exited with code \(code). Open the log for details."); return
         }
+        if job.model.backend == .drawThings {
+            if job.mediaKind == .image {
+                guard let image = NSImage(contentsOfFile: job.output), let tiff = image.tiffRepresentation,
+                      let bitmap = NSBitmapImageRep(data: tiff), let data = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else {
+                    finish("Failed", "The runtime output could not be read as an image."); return
+                }
+                do { try data.write(to: URL(fileURLWithPath: job.thumbnail)); finish("Completed", "Image ready · \(job.model.name)") }
+                catch { finish("Preview failed", error.localizedDescription) }
+            } else { makePoster(job) }
+            return
+        }
         if let i = items.firstIndex(where: { $0.id == activeID }) { items[i].state = "Converting"; items[i].detail = "Preparing MP4 playback"; persist() }
         let task = Process(); task.executableURL = resources.appendingPathComponent("bin/ffmpeg")
-        task.arguments = ["-nostdin", "-y", "-i", job.output, "-c:v", "h264_videotoolbox", "-b:v", "6M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-metadata", "comment=AI generated with MiniMax H3; H3 Local", job.preview]
+        task.arguments = ["-nostdin", "-y", "-i", job.output, "-c:v", "h264_videotoolbox", "-b:v", "6M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-metadata", "comment=AI generated with Stud0Gen", job.preview]
         process = task
         launch(task) { [weak self] code in
             guard let self else { return }
@@ -185,12 +282,13 @@ import H3Core
                 let (image, _) = try await generator.image(at: .zero)
                 let bitmap = NSBitmapImageRep(cgImage: image)
                 if let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) { try jpeg.write(to: URL(fileURLWithPath: job.thumbnail)) }
-                finish("Completed", "Video & stereo audio ready · \(String(format: "%.2f", duration.seconds)) seconds")
+                finish("Completed", "Video ready · \(String(format: "%.2f", duration.seconds)) seconds")
             } catch { finish("Preview failed", "Video generated but preview validation failed: \(error.localizedDescription)") }
         }
     }
     func finish(_ state: String, _ detail: String) {
         if let i = items.firstIndex(where: { $0.id == activeID }) { items[i].state = state; items[i].detail = detail; items[i].elapsed = Date().timeIntervalSince(startTime) }
+        if let job = active { try? ControlStore(root: library.root).writeStatus(ControlStatus(generation: job)) }
         timer?.invalidate(); timer = nil
         if let power { ProcessInfo.processInfo.endActivity(power) }; power = nil
         try? logFile?.close(); logFile = nil
@@ -204,20 +302,28 @@ import H3Core
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak process] in if process?.isRunning == true { kill(pid, SIGKILL) } }
     }
     func importVideos() {
-        let panel = NSOpenPanel(); panel.allowedContentTypes = [.mpeg4Movie]; panel.allowsMultipleSelection = true
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [.mpeg4Movie, .png, .jpeg, .webP]; panel.allowsMultipleSelection = true
         if panel.runModal() == .OK { for url in panel.urls { importVideo(url) } }
     }
     func importVideo(_ url: URL) {
         guard libraryHealthy else { error = "The generation library is unavailable or open in another instance."; return }
-        var job = Generation(prompt: url.deletingPathExtension().lastPathComponent)
-        job.state = "Imported"; job.detail = "Imported video · generation settings unavailable"; job.mode = "Imported"
+        let isImage = NSImage(contentsOf: url) != nil && url.pathExtension.lowercased() != "mp4"
+        var job = Generation(prompt: url.deletingPathExtension().lastPathComponent, modelID: isImage ? "sdxl" : "h3")
+        if isImage, let image = NSImage(contentsOf: url), let bitmap = image.representations.first {
+            job.width = bitmap.pixelsWide; job.height = bitmap.pixelsHigh; job.frames = 1
+        }
+        job.state = "Imported"; job.detail = "Imported media · generation settings unavailable"; job.mode = "Imported"
         let folder = library.root.appendingPathComponent("Generations/\(job.id)")
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let dest = folder.appendingPathComponent("video.mp4"); try FileManager.default.copyItem(at: url, to: dest)
+            let dest = folder.appendingPathComponent(isImage ? "image.\(url.pathExtension)" : "video.mp4"); try FileManager.default.copyItem(at: url, to: dest)
             job.preview = dest.path; job.output = dest.path; job.thumbnail = folder.appendingPathComponent("poster.jpg").path
             items.insert(job, at: 0); selected = job.id; persist()
             let item = job
+            if isImage {
+                if let image = NSImage(contentsOf: dest), let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff), let data = bitmap.representation(using: .jpeg, properties: [:]) { try? data.write(to: URL(fileURLWithPath: job.thumbnail)) }
+                objectWillChange.send(); return
+            }
             Task {
                 if let (image, _) = try? await AVAssetImageGenerator(asset: AVURLAsset(url: dest)).image(at: .zero), let data = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [:]) { try? data.write(to: URL(fileURLWithPath: item.thumbnail)); objectWillChange.send() }
             }
@@ -225,8 +331,8 @@ import H3Core
     }
     func export(_ job: Generation) {
         let path = FileManager.default.fileExists(atPath: job.preview) ? job.preview : job.output
-        guard FileManager.default.fileExists(atPath: path) else { error = "The video file is unavailable."; return }
-        let panel = NSSavePanel(); panel.nameFieldStringValue = "H3-\(job.id.uuidString.prefix(8)).\(URL(fileURLWithPath: path).pathExtension)"
+        guard FileManager.default.fileExists(atPath: path) else { error = "The generated file is unavailable."; return }
+        let panel = NSSavePanel(); panel.nameFieldStringValue = "Stud0Gen-\(job.id.uuidString.prefix(8)).\(URL(fileURLWithPath: path).pathExtension)"
         if panel.runModal() == .OK, let url = panel.url {
             do { if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }; try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: url) } catch { self.error = error.localizedDescription }
         }
@@ -251,7 +357,7 @@ import H3Core
                 }
                 if download {
                     let free = (try FileManager.default.attributesOfFileSystem(forPath: folder.path)[.systemFreeSize] as? NSNumber)?.int64Value ?? 0
-                    guard free > missingBytes + 45 * 1024 * 1024 * 1024 else { throw H3Error.invalid("This drive needs room for the missing model files plus 45 GiB of generation scratch space.") }
+                    guard free > missingBytes + scratchReserveBytes else { throw H3Error.invalid("This drive needs room for the missing model files plus 45 GiB of generation scratch space.") }
                 }
                 for (index, file) in files.enumerated() {
                     if verificationCancelled { throw CancellationError() }

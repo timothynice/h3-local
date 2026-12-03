@@ -1,23 +1,29 @@
-# LinkedIn launch post — draft
+# LinkedIn launch post — Stud0Gen draft
 
-I wanted to try local AI video on my Mac. Getting a useful result took a little more than downloading a model.
+Local AI generation is getting powerful. The workspace around it can still feel like work.
 
-After tracing a green-noise failure to temporary weight paging on an external ExFAT drive, I patched the runtime and built H3 Local: a lightweight, native Mac workspace for MiniMax H3.
+I started with a native Mac app for MiniMax H3 video. Then I looked at the image and video models already sitting on my drive and wanted one calmer place to use them.
 
-Write a prompt. Pick a resolution, clip length and seed. Generate video with stereo audio, replay it in the app, and keep the settings with every result.
+That became Stud0Gen, part of my Studi0 family of apps.
 
-It includes a patched runtime, resumable model setup, generation history, cancellation and MP4 export. No hosted generation service or generation-credit subscription.
+It brings FLUX.2 klein, SDXL, ERNIE Image Turbo, Wan 2.2, and both downloaded LTX-2.3 distilled variants into the same workspace as H3. It reuses existing Draw Things model files through the official, separately installed local CLI.
 
-An early local test on my M4 Max produced a 2.33-second clip in 11m 21s using the four-step pi-H3 adapter and cached prompt conditioning. Fresh prompts and larger clips take longer. This is a tool for exploring local generation, not a claim of instant video.
+Pick a model. Write a prompt. Set the canvas and generation controls. Save the result with its prompt, seed and settings. Images and video live together in a searchable library, with playback, reuse, import and export.
 
-Huge credit to MiniMax, nihui and the ncnn contributors, Hansheng Chen and the pi-H3 collaborators, and the MoltenVK, LLVM, FFmpeg and supporting library teams. Their work powers the generation; I built the Mac interface and integration.
+A local CLI and MCP adapter let my tools submit generations, follow jobs and collect results. The native app stays the place to inspect and refine the work.
 
-Download, requirements, demo and source: https://h3-local.vercel.app/
+The six new model entries all produced real outputs in integration checks on my M4 Max with 64 GB of memory. Video checks used very short clips at reduced settings; this isn’t a claim that every workflow or high-resolution video preset is validated. I also checked one complete image-to-video workflow: FLUX.2 klein generated the amber glass sculpture through MCP, then the local CLI sent that image to LTX-2.3 8-bit S for a 49-frame clip. Both jobs are retained in the native app library. Other reference-image workflows still need more testing, and generation speed varies considerably by model.
 
-This release requires Apple silicon, macOS 26+, 48 GB+ unified memory, about 128 GB of models and additional scratch space.
+The attached 15-second trailer is a quick tour, edited for presentation rather than real-time generation speed.
 
-#LocalAI #macOS #SwiftUI #AIVideo
+Huge credit to the Draw Things team, Black Forest Labs, Stability AI, Baidu, the Wan team, Lightricks, MiniMax, nihui, the pi-H3 collaborators, and the many inference and media-library contributors. They built the models and engines; I built the native Mac workspace and integration.
+
+Download, setup, examples and source: https://h3-local.vercel.app/
+
+Apple silicon, macOS 26+. Memory and storage needs depend on the model. H3 specifically requires 48 GB+ unified memory, about 128 GB of weights and additional scratch space.
+
+#LocalAI #macOS #SwiftUI #AIImages #AIVideo #CreativeTools
 
 ---
-Suggested attachment: the real H3 Local app screenshot and the short teapot demo.
-This is a prepared draft; it has not been posted to LinkedIn.
+Suggested attachment: the 15-second Stud0Gen trailer, with the current native workspace screenshot as a supporting image.
+Prepared draft only; not posted to LinkedIn.
