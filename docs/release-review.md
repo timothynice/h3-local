@@ -1,74 +1,119 @@
 # Full review — Stud0Gen 2.1.0 (build 4)
 
 Review date: December 3, 2026. Scope covers the entire batch since the last
-committed H3 Local 1.0.0 review: the Stud0Gen rename, six-model image/video
-integration, local automation, media trailer, website and marketing refresh.
+committed H3 Local 1.0.0 review: Stud0Gen branding, six-model image/video
+integration, local agent controls, trailer, website and marketing refresh.
 
 ## Shipping matrix
 
 | Platform | Validation | Artifact | Destination |
 | --- | --- | --- | --- |
-| macOS arm64 / macOS 26+ | Full Swift suite, MCP protocol, native UI/library continuity, real local agent workflow | Developer ID signed/notarized app + DMG + corresponding source | `/Applications/Stud0Gen.app`; existing website downloads |
+| macOS arm64 / macOS 26+ | Full Swift suite, MCP protocol, native UI/library continuity, real local agent workflow | Developer ID signed/notarized app and DMG with corresponding source | `/Applications/Stud0Gen.app`; existing website downloads |
 | Static website | Source/public parity, links/media, desktop/mobile browser review | `website/public` | Existing Vercel `h3-local` production project |
 
-No phone target/TestFlight destination exists. No new GitHub release or LinkedIn
-publication is part of this delivery; the LinkedIn launch text remains a draft.
+No phone target or TestFlight destination exists. No new GitHub release or
+LinkedIn publication is part of delivery; the LinkedIn launch text is a draft.
 The Vercel project has no Git auto-deploy linkage; deployment is manual.
 
 ## Reviewed source and maintenance
 
-- Reviewed app model/history/control schema, engine launch, local/offline flags,
-  literal subprocess arguments, private request/status files, queue cancellation
-  and UUID replay handling. The external engine stays separately installed.
-- Updated README, agent-control guide, project AGENTS guidance, changelog,
-  third-party/engine notes, static website/privacy and LinkedIn draft.
-- Native screenshots and generated model examples are actual local outputs.
-  Trailer titles/editing are separate from model inference; the trailer does
-  not imply real-time generation. No narration or hosted generation was used.
-- H3 native helper and FFmpeg distribution/patches remain the established route.
-  The exact FFmpeg source archive is included with shipped app/source downloads.
-- Task-only render libraries, model symlinks, checkpoints, credentials, caches,
-  configuration backups and disposable previews remain outside git.
+- Reviewed model/history/control schemas, engine subprocesses, local/offline
+  flags, literal arguments, private control files, queue cancellation, UUID
+  replay and heartbeat readiness. The external engine stays separately installed.
+- Updated README, agent guide, AGENTS guidance, changelog, third-party/engine
+  notes, website/privacy and LinkedIn draft. Credits read the bundle version.
+- Reviewed actual native screenshots and generated examples. Trailer titles and
+  editing are separate from inference; the trailer does not imply real-time
+  speed. No narration or hosted generation was used.
+- Preserved the established H3 helper and FFmpeg distribution/patches. Exact
+  corresponding FFmpeg source is included in app and source downloads.
+- Kept task render libraries, checkpoints, credentials, caches, client backups
+  and disposable previews outside git. Complete source credential-pattern scan
+  and `git diff --check` passed. Python and shell syntax checks passed.
+- Final review corrected conflicting H3 mode/step requests and normalized their
+  saved settings. Packaging now rejects dirty source or an app revision that
+  differs from HEAD. Documented build scripts are directly executable.
 
-## Verified checks
+## Verified tests and real generation
 
-- 29 Swift tests pass, including existing H3/history tests and new queue,
-  replay, heartbeat, input validation, model defaults and image completion tests.
-- 2 Python MCP tests pass, using real stdio JSON-RPC, initialization, discovery,
-  literal prompts, strict arguments, status, failure and bounded waits.
-- Real MCP FLUX request created a 768×448 amber-glass image in about127 seconds.
-  Native job ID `72BB1D4A-E1F8-4B8E-85D6-9CBD861F42CE`.
-- Real MCP queued ERNIE cancellation completed without starting a second GPU
-  process. Request ID `46906CAE-C745-424B-B8DD-296DC1F67349`.
-- LTX reference-image job `5950907F-E42B-4C43-B36E-169A8D82F146` uses the exact
-  copied FLUX input (SHA-256 verified), requested384×256/49frames/8steps/seed214.
-  Completed in 593.27 seconds: 49 unique, coherent frames at25 fps, H.264
-  384×256 plus stereo48kHz AAC. Full video/audio decode passed; all49frames
-  were visually reviewed. Actual sampling used3 effective steps. Input strength0.75 and
-  center crop are currently fixed by the engine adapter; requested/effective
-  sampling counts can differ and the runtime log is retained.
-- Final trailer is exactly15 seconds,450frames,1920×1080 at30 fps, H.264/AAC.
-  Full decode and a15-frame scene contact sheet passed; source footage is
-  slowed from1.96 seconds to3 seconds and its quiet ambience is mixed underneath.
-- Website desktop1440/mobile390 checks passed during editing; final trailer,
-  downloads and deployed checks are recorded in delivery evidence below.
+- **29 Swift tests passed**, including H3/history, model defaults, request
+  validation, native completion, cancellation, replay, heartbeat and large queues.
+- **2 Python MCP tests passed** using real stdio JSON-RPC, initialization,
+  discovery, literal prompts, strict arguments, status, failure and bounded waits.
+- MCP FLUX generated a 768 × 448 amber-glass image in 126.99 seconds.
+  Job: `72BB1D4A-E1F8-4B8E-85D6-9CBD861F42CE`.
+- CLI LTX reference job `5950907F-E42B-4C43-B36E-169A8D82F146` used that exact
+  PNG (SHA-256 matched), at 384 × 256, 49 frames and seed 214. It completed in
+  593.27 seconds. All 49 unique frames were reviewed and remain coherent.
+  H.264 video at 25 fps and stereo 48 kHz AAC fully decode.
+- Eight requested LTX steps led to three effective sampling steps under fixed
+  reference strength 0.75 and center crop. Both requested settings and runtime
+  evidence are retained. This is a small reference-workflow validation.
+- MCP cancellation of queued ERNIE request
+  `46906CAE-C745-424B-B8DD-296DC1F67349` reached Cancelled without starting
+  another GPU process. A bounded wait left the running image job intact.
+- Final trailer is exactly 15 seconds: 450 frames, 1920 × 1080, 30 fps,
+  H.264/AAC. Full decode and a 15-frame scene contact sheet passed. Source
+  motion is slowed from 1.96 seconds to 3 seconds; its quiet ambience is mixed
+  underneath. Original image, video/audio, logs and receipts remain in ignored
+  `output/trailer/`; native jobs remain in `output/trailer-library/`.
+- Website browser checks passed at desktop 1440 and mobile 390: no horizontal
+  overflow, valid loaded images/fonts, zero console errors/warnings. The actual
+  trailer loaded at 1080p/15 seconds and playback advanced without media errors.
+  `scripts/check-site.py` passed source/public parity, every local HTML link,
+  trailer metadata and source archive checks.
 
-## User state and delivery evidence
+## User state and installed controls
 
-Actual pre-install profile was identified from the running `.library.lock` at
-`~/Library/Application Support/Stud0Gen`;3 history items,1 output file. The app
-was gracefully closed and the library/preferences backed up to
+The actual pre-install profile was identified through its live `.library.lock`:
+`~/Library/Application Support/Stud0Gen`, with three history items and one saved
+output. After graceful shutdown, library and preferences were backed up to
 `~/Library/Application Support/Stud0Gen Backups/20261203-004031-pre-agent-controls`.
-Real trailer validation runs in a separate durable task library under `output/`.
-The user's unrelated H3 Local app is left alone.
+The original library hash, IDs, counts and preference values matched before
+installation. Trailer validation used a separate durable task library.
 
-Final artifact revision, notarization IDs, ordinary-profile relaunch, MCP client
-registration, deployed revision and production smoke are added after delivery.
+The final notarized app was installed and launched normally, without a test
+library environment override. Its process holds the original profile lock; all
+three original IDs and the saved output remain. Strict nested signature and
+Gatekeeper assessment pass. The unrelated H3 Local app was left alone.
+
+Installed the `~/.local/bin/stud0gen` shortcut. Registered the stable bundled
+stdio adapter with Codex (`stud0gen`), Claude Code (`stud0gen-local`) and Claude
+Desktop (`stud0gen`). Codex reports enabled; Claude Code reports Connected.
+A real installed-wrapper handshake, six-tool discovery, live doctor and
+seven-model discovery passed. Doctor confirms the ordinary library, control
+readiness and available engine. Claude Desktop's prior servers/settings match
+its recoverable backup. Existing client sessions need a normal restart to load
+new tools; optional Claude project MCP approval remains the client's normal flow.
+
+## Artifact and production evidence
+
+- Source revision: `c99f30c65cef22a454591d239d0d755dae49320a`.
+  App version 2.1.0, build 4; installed and DMG app source stamps match.
+- App notarization accepted: `8cb84f87-cb3a-4f66-ba34-fdd0df2c3ab8`.
+- DMG notarization accepted: `ee29cb0d-165c-48db-9a84-930b990833a3`.
+  Both staples validate. The read-only mounted DMG app passed strict signature
+  and Gatekeeper checks; the task mount was detached afterward.
+- DMG SHA-256: `a5a33da229ee14d55706da5d097d1a3ec083c1a4afef4ffb5af3aed341881e32`.
+- Source ZIP SHA-256: `e7b02bcfe5a65be67771c048eac2dab49d8335cf1a3fde1ee9fbf2974696d352`.
+  ZIP comes from the committed source plus exact FFmpeg source archive.
+- Production deployment: `dpl_6qEu7CcvFBameKVTXsVexR33Cnbd`, Ready,
+  <https://h3-local-ncuvnk23j-timothynices-projects.vercel.app>, aliased to
+  <https://h3-local.vercel.app>.
+- Downloaded production HTML, privacy, CSS, screenshot, fresh FLUX image,
+  trailer, DMG, source ZIP and checksum file all match local SHA-256 values.
+  HTTPS checks used the system trust store; Python's independent local CA
+  configuration was unavailable. No certificate verification was disabled.
+- Machine-local evidence: `output/production-smoke.json`,
+  `output/installed-mcp-check.json`, `output/playwright/`, and ignored
+  notarization receipts under `release/`.
+
+This review record is saved after delivery; it does not change the artifact's
+source revision above. Browser sessions and temporary QA files were cleaned up.
 
 ## Limits retained
 
-Prior six-model integration checks are in `STUD0GEN-VALIDATION.md`. They include
-small/low-step video checks, with reduced Wan quality. This release does not
-claim validation of every model's reference-image workflow or large/high-res
-video presets. Model performance and rights remain model-specific. Clients may
-need a normal restart or project MCP approval to load a newly registered server.
+Prior six-model checks are in `STUD0GEN-VALIDATION.md`. They include short,
+low-step video tests with reduced Wan quality. Every model's reference workflow,
+large/high-resolution presets and longer clips are not yet validated. Model
+performance, hardware requirements and usage rights remain model-specific.
