@@ -23,3 +23,29 @@ enum Studi0Theme {
         for file in files where file.pathExtension == "ttf" { CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil) }
     }
 }
+
+/// Shared hover feedback for buttons and links, including borderless actions.
+struct Studi0ButtonStyle: ButtonStyle {
+    var prominent = false
+    func makeBody(configuration: Configuration) -> some View {
+        HoverBody(configuration: configuration, prominent: prominent)
+    }
+    private struct HoverBody: View {
+        let configuration: ButtonStyle.Configuration
+        let prominent: Bool
+        @Environment(\.isEnabled) private var enabled
+        @State private var hovering = false
+        var body: some View {
+            configuration.label
+                .padding(.horizontal, 6).padding(.vertical, 4)
+                .background(Studi0Theme.brand.opacity(enabled && (hovering || configuration.isPressed) ? (configuration.isPressed ? 0.22 : 0.12) : 0))
+                .background(prominent ? Studi0Theme.primary : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Studi0Theme.brand.opacity(enabled && hovering ? 0.5 : 0)))
+                .opacity(enabled ? 1 : 0.45)
+                .contentShape(RoundedRectangle(cornerRadius: 6))
+                .onHover { hovering = $0 }
+                .animation(.easeOut(duration: 0.12), value: hovering)
+        }
+    }
+}

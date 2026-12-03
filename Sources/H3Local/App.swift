@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 struct ContentView: View {
     @EnvironmentObject var studio: Studio
+    @AppStorage("libraryVisible") private var libraryVisible = true
     @State var showLogs = false
     @State var deleteCandidate: Generation?
     var body: some View {
@@ -50,13 +51,18 @@ struct ContentView: View {
                 Spacer()
                 Label(studio.busy ? "Generating locally" : "Local workspace", systemImage: studio.busy ? "circle.dotted" : "circle.fill")
                     .font(Studi0Theme.font(size: 11)).foregroundStyle(accent)
+                Button { libraryVisible.toggle() } label: {
+                    Label(libraryVisible ? "Hide library" : "Show library", systemImage: "sidebar.right")
+                }
+                .help(libraryVisible ? "Hide library (⌘⇧L)" : "Show library (⌘⇧L)")
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+                .accessibilityIdentifier("toggleLibrary")
+                .accessibilityValue(libraryVisible ? "Expanded" : "Collapsed")
                 Button { studio.credits = true } label: { Image(systemName: "info.circle") }.help("Credits and licenses")
                 Button { studio.setup = true } label: { Label("Model setup", systemImage: "externaldrive") }.accessibilityIdentifier("setupButton")
-            }.buttonStyle(.borderless).padding(.horizontal, 24).padding(.top, 30).padding(.bottom, 19)
+            }.buttonStyle(Studi0ButtonStyle()).padding(.horizontal, 24).padding(.top, 30).padding(.bottom, 19)
             Divider()
             HStack(spacing: 0) {
-                library.frame(width: 235).background(Studi0Theme.sidebar)
-                Divider()
                 VStack(spacing: 0) {
                     ScrollView { composer.padding(24).background(OverlayScrollTreatment()) }
                     Divider()
@@ -95,7 +101,7 @@ struct ContentView: View {
                         if let job = studio.current {
                             Button("Open saved log") { NSWorkspace.shared.open(URL(fileURLWithPath: job.output).deletingLastPathComponent().appendingPathComponent("runtime.log")) }.disabled(job.state == "Imported")
                         }
-                    }.font(Studi0Theme.font(size: 11)).foregroundStyle(.secondary).buttonStyle(.borderless)
+                    }.font(Studi0Theme.font(size: 11)).foregroundStyle(.secondary).buttonStyle(Studi0ButtonStyle())
                     if showLogs {
                         ScrollView {
                             Text(studio.logs.isEmpty ? "Runtime messages appear here during a generation. Past logs are saved alongside each video." : studio.logs)
@@ -103,6 +109,10 @@ struct ContentView: View {
                         }.frame(height: 145).background(.black.opacity(0.3)).clipShape(RoundedRectangle(cornerRadius: 10))
                     }
                 }.padding(26).frame(maxWidth: .infinity)
+                if libraryVisible {
+                    Divider()
+                    library.frame(width: 320).background(Studi0Theme.sidebar)
+                }
             }
             Divider()
             HStack {
@@ -110,7 +120,7 @@ struct ContentView: View {
                 Spacer()
                 Text("No account · No generation credits · Runs on your Mac").foregroundStyle(.secondary)
             }.font(Studi0Theme.font(size: 10)).padding(.horizontal, 24).padding(.vertical, 10)
-        }.background(Studi0Theme.background).font(Studi0Theme.font(size: 12)).tint(accent)
+        }.background(Studi0Theme.background).font(Studi0Theme.font(size: 12)).tint(accent).buttonStyle(Studi0ButtonStyle())
             .sheet(isPresented: $studio.setup) { SetupView().environmentObject(studio) }
             .sheet(isPresented: $studio.credits) { CreditsView().environmentObject(studio) }
             .alert("Needs attention", isPresented: Binding(get: { studio.error != nil }, set: { if !$0 { studio.error = nil } })) { Button("OK") { studio.error = nil } } message: { Text(studio.error ?? "") }
@@ -123,29 +133,32 @@ struct ContentView: View {
             HStack { Text("LIBRARY").font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary); Spacer(); Text("\(studio.items.count)").font(.caption).foregroundStyle(.secondary) }
             Button { studio.selected = nil } label: { Label("New generation", systemImage: "plus").frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4) }.accessibilityIdentifier("newGeneration")
             Studi0Field(placeholder: "Search generations", text: $studio.search).font(Studi0Theme.font(size: 11))
-            ScrollView {
-                LazyVStack(spacing: 10) {
-                    ForEach(studio.filtered) { job in
-                        Button { studio.selected = job.id } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                if let image = NSImage(contentsOfFile: job.thumbnail) {
-                                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(height: 96).clipped().clipShape(RoundedRectangle(cornerRadius: 6))
-                                } else {
-                                    ZStack { Color.white.opacity(0.04); Image(systemName: job.state == "Failed" ? "exclamationmark.triangle" : "film.stack").foregroundStyle(.secondary) }.frame(height: 72).clipShape(RoundedRectangle(cornerRadius: 6))
-                                }
-                                Text(job.prompt).font(Studi0Theme.font(size: 11, weight: .medium)).lineLimit(2).multilineTextAlignment(.leading)
-                                HStack { Text(job.state).foregroundStyle(job.state == "Completed" ? accent : .secondary); Spacer(); Text(job.created, style: .date).foregroundStyle(.secondary) }.font(Studi0Theme.font(size: 9))
-                            }.padding(9).background(studio.selected == job.id ? accent.opacity(0.1) : Color.white.opacity(0.02)).clipShape(RoundedRectangle(cornerRadius: 9))
-                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(studio.selected == job.id ? accent.opacity(0.5) : .clear))
-                        }.buttonStyle(.plain).contextMenu {
-                            Button("Reuse settings") { studio.reuse(job) }.disabled(job.mode == "Imported")
-                            Button("Move to Trash", role: .destructive) { deleteCandidate = job }.disabled(job.id == studio.activeID)
+            GeometryReader { libraryGeometry in
+                ScrollView(.vertical) {
+                    LazyVStack(spacing: 10) {
+                        ForEach(studio.filtered) { job in
+                            Button { studio.selected = job.id } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    if let image = NSImage(contentsOfFile: job.thumbnail) {
+                                        Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: max(0, libraryGeometry.size.width - 30), height: 140).clipped().clipShape(RoundedRectangle(cornerRadius: 6))
+                                    } else {
+                                        ZStack { Color.white.opacity(0.04); Image(systemName: job.state == "Failed" ? "exclamationmark.triangle" : "film.stack").foregroundStyle(.secondary) }.frame(height: 72).clipShape(RoundedRectangle(cornerRadius: 6))
+                                    }
+                                    Text(job.prompt).font(Studi0Theme.font(size: 11, weight: .medium)).lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                                    HStack { Text(job.state).foregroundStyle(job.state == "Completed" ? accent : .secondary); Spacer(); Text(job.created, style: .date).foregroundStyle(.secondary) }.font(Studi0Theme.font(size: 9))
+                                }.padding(9).background(studio.selected == job.id ? accent.opacity(0.1) : Color.white.opacity(0.02)).clipShape(RoundedRectangle(cornerRadius: 9))
+                                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(studio.selected == job.id ? accent.opacity(0.5) : .clear))
+                            }.buttonStyle(Studi0ButtonStyle()).contextMenu {
+                                Button("Reuse settings") { studio.reuse(job) }.disabled(job.mode == "Imported")
+                                Button("Move to Trash", role: .destructive) { deleteCandidate = job }.disabled(job.id == studio.activeID)
+                            }
                         }
-                    }
-                    if studio.items.isEmpty { Text("Your ideas will live here.\nEvery prompt and seed, saved.").font(Studi0Theme.font(size: 12)).foregroundStyle(.secondary).padding(.top, 30) }
-                }.background(OverlayScrollTreatment())
+                        if studio.items.isEmpty { Text("Your ideas will live here.\nEvery prompt and seed, saved.").font(Studi0Theme.font(size: 12)).foregroundStyle(.secondary).padding(.top, 30) }
+                    }.frame(width: libraryGeometry.size.width)
+                        .background(OverlayScrollTreatment())
+                }
             }
-            Button("Import media…", systemImage: "square.and.arrow.down") { studio.importVideos() }.font(Studi0Theme.font(size: 11)).buttonStyle(.borderless)
+            Button("Import media…", systemImage: "square.and.arrow.down") { studio.importVideos() }.font(Studi0Theme.font(size: 11)).buttonStyle(Studi0ButtonStyle())
         }.padding(16)
     }
     var composer: some View {
@@ -156,10 +169,9 @@ struct ContentView: View {
             }
             VStack(alignment: .leading, spacing: 10) {
                 label("01", "Choose your model")
-                Picker("Model", selection: Binding(get: { studio.modelID }, set: { studio.selectModel($0) })) {
-                    ForEach(studio.models) { model in Text(model.name).tag(model.id) }
-                }.labelsHidden().frame(maxWidth: .infinity)
-                    .disabled(studio.busy)
+                ModelDropdown()
+                ModelGuideView(model: studio.model)
+                Button("Manage models…", systemImage: "slider.horizontal.3") { studio.setup = true }
                 HStack(spacing: 6) {
                     Image(systemName: studio.model.mediaKind == .image ? "photo" : "film")
                     Text(studio.modelStatus(studio.model)).lineLimit(3)
@@ -168,7 +180,7 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 9) {
                 label("02", "Describe your idea")
                 OverlayTextEditor(text: $studio.prompt).padding(9).frame(height: 135).background(Color.white.opacity(0.035)).clipShape(RoundedRectangle(cornerRadius: 9)).overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.1))).accessibilityIdentifier("promptEditor")
-                if studio.model.backend != .h3 {
+                if studio.model.supportsNegativePrompt {
                     Text("Negative prompt").font(Studi0Theme.font(size: 10)).foregroundStyle(.secondary)
                     Studi0Field(placeholder: "What to leave out (optional)", text: $studio.negativePrompt)
                 }
@@ -176,7 +188,7 @@ struct ContentView: View {
                     HStack {
                         Button { studio.chooseInputImage() } label: { Label("Reference image…", systemImage: "photo.badge.plus") }
                         if !studio.inputImage.isEmpty { Button { studio.inputImage = "" } label: { Image(systemName: "xmark.circle") }.help("Remove reference image") }
-                    }.buttonStyle(.borderless).font(Studi0Theme.font(size: 11))
+                    }.buttonStyle(Studi0ButtonStyle()).font(Studi0Theme.font(size: 11))
                     if !studio.inputImage.isEmpty {
                         Text(URL(fileURLWithPath: studio.inputImage).lastPathComponent).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -184,32 +196,34 @@ struct ContentView: View {
             }
             VStack(alignment: .leading, spacing: 14) {
                 label("03", "Shape the result")
-                if studio.model.backend == .h3 {
-                    Picker("Resolution", selection: $studio.resolution) {
-                        Text("384 × 256 · Quick test").tag("384 × 256")
-                        Text("640 × 352 · Landscape").tag("640 × 352")
-                        Text("352 × 640 · Portrait").tag("352 × 640")
-                        Text("512 × 512 · Square").tag("512 × 512")
-                        Text("832 × 480 · Wide").tag("832 × 480")
-                    }
+                Picker("Canvas", selection: $studio.resolution) {
+                    ForEach(studio.model.canvasPresets, id: \.self) { Text($0).tag($0) }
+                    if !studio.model.canvasPresets.contains(studio.resolution) { Text("\(studio.resolution) · reused").tag(studio.resolution) }
+                }.help("Common canvases for this model. Larger outputs need more memory.")
+                if studio.model.isVideo {
                     Picker("Length", selection: $studio.frames) {
-                        Text("0.92 sec · 22 frames").tag(22)
-                        Text("2.33 sec · 56 frames").tag(56)
-                        Text("5.17 sec · 124 frames").tag(124)
+                        ForEach(studio.model.framePresets, id: \.self) { count in
+                            Text("\(String(format: "%.2f", Double(count) / Double(studio.model.fps))) sec · \(count) frames").tag(count)
+                        }
+                        if !studio.model.framePresets.contains(studio.frames) { Text("\(studio.frames) frames · reused").tag(studio.frames) }
                     }
+                    Text("\(studio.model.fps) fps · \(studio.modelID == "wan22-ti2v" ? "Silent video" : "Generated audio")").font(.caption).foregroundStyle(.secondary)
+                }
+                if studio.model.backend == .h3 {
                     Picker("Quality", selection: $studio.mode) {
                         Text("Fast · 4 steps").tag("Fast · 4 steps")
                         Text("Base · 49 steps").tag("Base · 49 steps")
                     }
                 } else {
-                    HStack { Text("Canvas"); Spacer(); Studi0Field(placeholder: "Width × height", text: $studio.resolution).frame(width: 142) }
-                    Text("Width × height in pixels. Use multiples of 64.").font(Studi0Theme.font(size: 10)).foregroundStyle(.secondary)
-                    if studio.model.mediaKind == .video {
-                        Stepper("Frames: \(studio.frames)", value: $studio.frames, in: 9...257, step: studio.modelID.hasPrefix("ltx") ? 8 : 4)
-                        Text("\(studio.model.fps) fps · \(String(format: "%.1f", Double(studio.frames) / Double(studio.model.fps))) seconds").font(.caption).foregroundStyle(.secondary)
+                    Picker("Steps", selection: $studio.steps) {
+                        ForEach(studio.model.stepPresets, id: \.self) { Text("\($0)\($0 == studio.model.defaultSteps ? " · recommended" : "")").tag($0) }
+                        if !studio.model.stepPresets.contains(studio.steps) { Text("\(studio.steps) · reused").tag(studio.steps) }
                     }
-                    Stepper("Steps: \(studio.steps)", value: $studio.steps, in: 1...100)
-                    HStack { Text("Guidance"); Spacer(); TextField("Guidance", value: $studio.guidance, format: .number).textFieldStyle(.roundedBorder).frame(width: 70) }
+                    Picker("Guidance", selection: $studio.guidance) {
+                        ForEach(studio.model.guidancePresets, id: \.self) { Text($0.formatted()).tag($0) }
+                        if !studio.model.guidancePresets.contains(studio.guidance) { Text("\(studio.guidance.formatted()) · reused").tag(studio.guidance) }
+                    }.disabled(studio.model.guidancePresets.count == 1)
+                    if studio.model.guidancePresets.count == 1 { Text("Distilled recipe · guidance 1 recommended.").font(.caption).foregroundStyle(.secondary) }
                 }
                 HStack { Text("Seed"); Spacer(); Studi0Field(placeholder: "42", text: $studio.seed).multilineTextAlignment(.trailing).frame(width: 110); Button { studio.seed = "\(UInt32.random(in: 0...UInt32.max))" } label: { Image(systemName: "dice") }.help("Randomize seed") }
             }.font(Studi0Theme.font(size: 12))
@@ -220,7 +234,7 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 11) {
                 Button { studio.start() } label: {
                     HStack { Image(systemName: "sparkles"); Text(studio.model.mediaKind == .image ? "Generate image" : "Generate video").fontWeight(.semibold); Spacer(); Image(systemName: "arrow.up.right") }.padding(.vertical, 10).padding(.horizontal, 8).foregroundStyle(accent)
-                }.buttonStyle(.borderedProminent).tint(primarySlate).disabled(studio.busy || studio.downloading || studio.checking).accessibilityIdentifier("generateButton")
+                }.buttonStyle(Studi0ButtonStyle(prominent: true)).tint(primarySlate).disabled(studio.busy || studio.downloading || studio.checking).accessibilityIdentifier("generateButton")
                 if studio.busy {
                     HStack { ProgressView().controlSize(.small); Text(studio.active?.detail ?? "Working…").font(Studi0Theme.font(size: 10)); Spacer() }
                     Button("Cancel generation", role: .destructive) { studio.cancel() }.font(Studi0Theme.font(size: 11)).accessibilityIdentifier("cancelButton")
@@ -327,12 +341,13 @@ struct Studi0Field: View {
     }
 }
 struct SetupView: View {
+    @State private var trashCandidate: GenerationModel?
     @EnvironmentObject var studio: Studio
     @Environment(\.dismiss) var dismiss
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack { Text("Your local engines.").font(Studi0Theme.font(size: 26, weight: .medium)); Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
-            Text("One workspace for the models already on your drive.").foregroundStyle(.secondary)
+            HStack { Text("Your model library.").font(Studi0Theme.font(size: 26, weight: .medium)); Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
+            Text("Add supported models, compare their tradeoffs, and manage your picker.").foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 12) {
@@ -341,31 +356,64 @@ struct SetupView: View {
                             Text("Install the official Draw Things CLI separately, then reopen Stud0Gen. The existing model weights stay on your drive.").font(.caption).foregroundStyle(.secondary)
                             Link("Official engine installation guide ↗", destination: URL(string: "https://github.com/drawthingsai/draw-things-community")!).font(.caption)
                         }
-                        Text("Existing Draw Things models remain in their original format and location.").font(.caption).foregroundStyle(.secondary)
-                        HStack { Studi0Field(placeholder: "Downloaded models folder", text: $studio.modelsRoot); Button("Choose…") { studio.chooseDrawThingsModels() } }
-                        ForEach(studio.models.filter { $0.backend == .drawThings }) { model in
+                        Text("Existing weights stay in place. New Hugging Face models install into this library with their own recipe and provenance.").font(.caption).foregroundStyle(.secondary)
+                        HStack { Studi0Field(placeholder: "Downloaded models folder", text: $studio.modelsRoot); Button("Choose…") { studio.chooseDrawThingsModels() } }.disabled(studio.busy || studio.downloading || studio.checking)
+                        HStack {
+                            Button("Add model folder…", systemImage: "plus") { studio.addModelFolder() }
+                            Link("Browse Hugging Face ↗", destination: URL(string: "https://huggingface.co/models")!)
+                        }.disabled(studio.busy || studio.downloading || studio.checking)
+                        HuggingFaceImportView()
+                        Link("Hugging Face → Draw Things import guide ↗", destination: URL(string: "https://huggingface.co/docs/hub/local-apps")!)
+                        Text("Remove from picker keeps weights on disk. Open folder to manage files in Finder. Companion files can be shared by several models; sizes below must not be added together.").font(.caption).foregroundStyle(.secondary)
+                        ForEach(ModelCatalog.all.filter { $0.backend == .drawThings }) { model in
                             HStack(alignment: .top, spacing: 10) {
                                 Image(systemName: model.mediaKind == .image ? "photo" : "film").foregroundStyle(accent).frame(width: 18)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(model.name).font(Studi0Theme.font(size: 12, weight: .medium))
-                                    Text(studio.modelStatus(model)).font(Studi0Theme.font(size: 10)).foregroundStyle(.secondary).textSelection(.enabled)
+                                    Text(studio.modelStatus(model) + " · " + studio.modelStorage(model)).font(Studi0Theme.font(size: 10)).foregroundStyle(.secondary).textSelection(.enabled)
+                                    ModelGuideView(model: model)
+                                    if let source = model.imported {
+                                        Text("Original source download: \(ByteCountFormatter.string(fromByteCount: source.sourceBytes, countStyle: .file)) cached separately").font(.caption).foregroundStyle(.secondary)
+                                        ImportedModelSettingsView(model: model)
+                                    }
+                                    DisclosureGroup("Required files (\(model.requiredFiles.count))") {
+                                        ForEach(model.requiredFiles, id: \.self) { file in
+                                            Text(file).font(.system(size: 10, design: .monospaced)).textSelection(.enabled)
+                                        }
+                                    }
+                                    HStack {
+                                        Link("Find on Hugging Face ↗", destination: model.huggingFaceURL)
+                                        Button("Open folder") { studio.revealModel(model) }
+                                        Button("Trash checkpoint…", role: .destructive) { trashCandidate = model }
+                                            .disabled(studio.busy || studio.downloading || studio.checking || studio.modelStatus(model) != "Installed")
+                                    }
                                 }
                                 Spacer()
-                                Button("Use") { studio.modelID = model.id; studio.selectModel(model.id); dismiss() }.buttonStyle(.borderless).disabled(studio.busy)
+                                VStack {
+                                    Button("Use") { studio.selectModel(model.id); dismiss() }
+                                    Button(studio.hiddenModelIDs.contains(model.id) ? "Add to picker" : "Remove from picker") {
+                                        studio.setModelVisible(model, visible: studio.hiddenModelIDs.contains(model.id))
+                                    }
+                                }.disabled(studio.busy || studio.downloading || studio.checking)
                             }.padding(.vertical, 4)
                         }
                     }.padding(18).background(panelColor).clipShape(RoundedRectangle(cornerRadius: 12))
                     VStack(alignment: .leading, spacing: 12) {
                         Label("MiniMax H3 · bundled native engine", systemImage: "cpu").font(Studi0Theme.font(size: 16, weight: .medium))
-                        Text("48 GB+ memory · ~128 GB models · 45 GiB free scratch space").font(.caption).foregroundStyle(.secondary)
+                        ModelGuideView(model: ModelCatalog.h3)
+                        Text(studio.modelStorage(ModelCatalog.h3)).font(.caption).foregroundStyle(.secondary)
+                        HStack {
+                            Button(studio.hiddenModelIDs.contains("h3") ? "Add to picker" : "Remove from picker") { studio.setModelVisible(ModelCatalog.h3, visible: studio.hiddenModelIDs.contains("h3")) }
+                            Button("Open folder") { studio.revealModel(ModelCatalog.h3) }
+                        }.disabled(studio.busy || studio.downloading || studio.checking)
                         HStack { Studi0Field(placeholder: "Folder containing h3 and adapters", text: $studio.modelRoot); Button("Choose…") { studio.chooseModels() } }
                         Text(studio.missingDescription()).font(.caption).foregroundStyle(.secondary)
-                        if studio.downloading || studio.checking {
+                        if (studio.downloading && !studio.importingModel) || studio.checking {
                             ProgressView(value: studio.downloadFraction)
                             HStack { Text(studio.downloadStatus).font(.caption).lineLimit(2); Spacer(); Button("Stop") { studio.stopDownload() } }
                         } else {
                             HStack {
-                                Button("Download / repair H3") { studio.verifyModels(download: true) }.buttonStyle(.borderedProminent).tint(primarySlate)
+                                Button("Download / repair H3") { studio.verifyModels(download: true) }.buttonStyle(Studi0ButtonStyle(prominent: true)).tint(primarySlate)
                                 Button("Verify files") { studio.verifyModels(download: false) }
                             }.disabled(studio.modelRoot.isEmpty || studio.busy)
                             if !studio.downloadStatus.isEmpty { Text(studio.downloadStatus).font(.caption).foregroundStyle(.secondary) }
@@ -375,7 +423,13 @@ struct SetupView: View {
                 }.padding(.trailing, 4).background(OverlayScrollTreatment())
             }
             HStack { Text("Models stay on your drive. No uploads or generation credits.").font(.caption).foregroundStyle(.secondary); Spacer(); Button("Open library") { NSWorkspace.shared.open(studio.library.root) } }
-        }.padding(28).frame(width: 800, height: 720).background(Studi0Theme.background).font(Studi0Theme.font(size: 12)).tint(accent)
+        }.confirmationDialog("Move checkpoint to Trash?", isPresented: Binding(get: { trashCandidate != nil }, set: { if !$0 { trashCandidate = nil } })) {
+            Button("Move checkpoint to Trash", role: .destructive) {
+                if let model = trashCandidate { studio.trashCheckpoint(model) }; trashCandidate = nil
+            }
+        } message: {
+            Text("This removes \(trashCandidate?.filename ?? "the selected checkpoint") from the model folder. Shared encoders and VAEs are kept. Other apps using this checkpoint will need it restored from Trash.")
+        }.padding(28).frame(width: 800, height: 720).background(Studi0Theme.background).font(Studi0Theme.font(size: 12)).tint(accent).buttonStyle(Studi0ButtonStyle())
     }
 }
 struct CreditsView: View {
@@ -394,7 +448,31 @@ struct CreditsView: View {
             credit("FFmpeg · FFmpeg contributors", "This software uses FFmpeg under LGPL v2.1 or later for MP4 previews. Corresponding source and build instructions are included with the download.", "https://ffmpeg.org")
             Text("Also includes LLVM OpenMP, glslang, SPIRV-Tools, SPIRV-Headers, Vulkan-Headers, libvpx, libwebm, Opus, libpng, libjpeg-turbo, libwebp and zlib-ng. Qwen3-VL supplies the model’s text encoder. Full notices preserve the respective authors’ copyrights.").font(Studi0Theme.font(size: 11)).foregroundStyle(.secondary)
             HStack { Button("All third-party notices") { NSWorkspace.shared.open(studio.resources.appendingPathComponent("Licenses")) }; Button("Source & build instructions") { NSWorkspace.shared.open(URL(string: "https://h3-local.vercel.app/#credits")!) } }
-        }.padding(30).frame(width: 700).background(Studi0Theme.background).font(Studi0Theme.font(size: 12)).tint(accent)
+        }.padding(30).frame(width: 700).background(Studi0Theme.background).font(Studi0Theme.font(size: 12)).tint(accent).buttonStyle(Studi0ButtonStyle())
     }
     func credit(_ title: String, _ detail: String, _ url: String) -> some View { VStack(alignment: .leading, spacing: 4) { Link(title + " ↗", destination: URL(string: url)! ).font(Studi0Theme.font(size: 13, weight: .medium)); Text(detail).font(Studi0Theme.font(size: 11)).foregroundStyle(.secondary) } }
+}
+
+/// Always available on selection; the same full guide is also exposed on hover.
+struct ModelGuideView: View {
+    let model: GenerationModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            if let source = model.imported {
+                Text("Imported from \(source.repository) · \(source.profileID == "sd1" ? "SD 1.x" : "SDXL") family settings")
+                    .font(Studi0Theme.font(size: 10)).foregroundStyle(accent)
+                Text("Checkpoint-specific style and caveats: read the pinned model card.").font(.caption).foregroundStyle(.secondary)
+                if let notes = source.notes, !notes.isEmpty { Text(notes).font(.caption).textSelection(.enabled) }
+                Link("Model card & license ↗", destination: model.huggingFaceURL)
+            }
+            Text(model.strengths).font(Studi0Theme.font(size: 11))
+            DisclosureGroup("Tradeoffs & limitations") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(model.weaknesses)
+                    Text(model.limitations)
+                    Text("Guidance describes this app's recipe. Quality, speed, and memory vary with your Mac and prompt.")
+                }.font(Studi0Theme.font(size: 10)).foregroundStyle(.secondary).padding(.top, 5)
+            }
+        }.help(model.guide).id(model.id)
+    }
 }

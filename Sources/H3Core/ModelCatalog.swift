@@ -18,6 +18,8 @@ public struct GenerationModel: Identifiable, Codable, Equatable {
     public let defaultGuidance: Double
     public let fps: Int
     public let supportsInputImage: Bool
+    public var imported: ImportedModelInfo? = nil
+    public var recipeID: String { imported?.profileID ?? id }
     public var isVideo: Bool { mediaKind == .video }
     public func missingFiles(in root: URL) -> [String] {
         requiredFiles.filter { file in
@@ -29,7 +31,9 @@ public struct GenerationModel: Identifiable, Codable, Equatable {
 
 public enum ModelCatalog {
     public static let h3 = GenerationModel(id: "h3", name: "MiniMax H3", backend: .h3, mediaKind: .video, filename: "h3", requiredFiles: ["h3/NOTICE"], defaultWidth: 384, defaultHeight: 256, defaultFrames: 56, defaultSteps: 4, defaultGuidance: 1, fps: 24, supportsInputImage: false)
-    public static let all: [GenerationModel] = [
+    public static var customModels: [GenerationModel] = []
+    public static var all: [GenerationModel] { builtIn + customModels }
+    public static let builtIn: [GenerationModel] = [
         GenerationModel(id: "ltx23-distilled", name: "LTX-2.3 22B [distilled] 1.1", backend: .drawThings, mediaKind: .video, filename: "ltx_2.3_22b_distilled_1.1_q8p.ckpt", requiredFiles: ["ltx_2.3_22b_distilled_1.1_q8p.ckpt", "ltx_2.3_audio_video_vae_f16.ckpt", "gemma_3_12b_it_qat_q8p.ckpt", "gemma_3_12b_it_qat_q8p.ckpt-tensordata"], defaultWidth: 512, defaultHeight: 320, defaultFrames: 49, defaultSteps: 8, defaultGuidance: 1, fps: 25, supportsInputImage: true),
         GenerationModel(id: "ltx23-distilled-i8", name: "LTX-2.3 22B [distilled] 1.1 (8-bit S)", backend: .drawThings, mediaKind: .video, filename: "ltx_2.3_22b_distilled_1.1_i8x.ckpt", requiredFiles: ["ltx_2.3_22b_distilled_1.1_i8x.ckpt", "ltx_2.3_audio_video_vae_f16.ckpt", "gemma_3_12b_it_qat_q8p.ckpt", "gemma_3_12b_it_qat_q8p.ckpt-tensordata"], defaultWidth: 512, defaultHeight: 320, defaultFrames: 49, defaultSteps: 8, defaultGuidance: 1, fps: 25, supportsInputImage: true),
         GenerationModel(id: "ernie-turbo", name: "ERNIE Image Turbo 1.0 (8-bit S)", backend: .drawThings, mediaKind: .image, filename: "ernie_image_turbo_i8x.ckpt", requiredFiles: ["ernie_image_turbo_i8x.ckpt", "flux_2_vae_f16.ckpt", "ministral_3_3b_q8p.ckpt", "ministral_3_3b_q8p.ckpt-tensordata"], defaultWidth: 1024, defaultHeight: 1024, defaultFrames: 1, defaultSteps: 8, defaultGuidance: 1, fps: 24, supportsInputImage: false),

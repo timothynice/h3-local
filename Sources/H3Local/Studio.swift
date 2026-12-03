@@ -17,27 +17,72 @@ import H3Core
     @Published var guidance = 7.0
     @Published var inputImage = ""
     @Published var modelsRoot: String { didSet { preferences.set(modelsRoot, forKey: "drawThingsModelsRoot") } }
-    var models: [GenerationModel] { ModelCatalog.all }
+    @Published var hiddenModelIDs: Set<String> = []
+    var models: [GenerationModel] { ModelCatalog.all.filter { !hiddenModelIDs.contains($0.id) } }
+    func setModelVisible(_ choice: GenerationModel, visible: Bool) {
+        guard !busy, !downloading, !checking else { return }
+        if visible { hiddenModelIDs.remove(choice.id) }
+        else {
+            guard models.count > 1 else { error = "Keep at least one model in your picker."; return }
+            hiddenModelIDs.insert(choice.id)
+            if modelID == choice.id, let next = models.first { selectModel(next.id) }
+        }
+        preferences.set(Array(hiddenModelIDs), forKey: "hiddenModelIDs")
+    }
+    func modelStorage(_ choice: GenerationModel) -> String {
+        let folder = modelFolder(choice)
+        let files = choice.backend == .h3 ? manifest.map(\.path) : choice.requiredFiles
+        let bytes = files.reduce(Int64(0)) { total, file in
+            total + Int64((try? folder.appendingPathComponent(file).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+        let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        return "\(size) on disk · includes shared companion files"
+    }
+    func trashCheckpoint(_ choice: GenerationModel) {
+        guard !busy, !downloading, !checking, choice.backend == .drawThings else { return }
+        // Only the selected primary checkpoint. Shared encoders, VAEs and metadata stay intact.
+        let file = modelFolder(choice).appendingPathComponent(choice.filename)
+        do {
+            try FileManager.default.trashItem(at: file, resultingItemURL: nil)
+            objectWillChange.send()
+        } catch { self.error = "Could not move checkpoint to Trash: \(error.localizedDescription)" }
+    }
+    func revealModel(_ choice: GenerationModel) {
+        let folder = modelFolder(choice)
+        NSWorkspace.shared.open(folder)
+    }
+    /// Attach converted model files by choosing their folder; never rename or mutate checkpoints.
+    func addModelFolder() {
+        guard chooseDrawThingsModels() else { return }
+        for choice in ModelCatalog.all where choice.backend == .drawThings && choice.missingFiles(in: URL(fileURLWithPath: modelsRoot)).isEmpty {
+            hiddenModelIDs.remove(choice.id)
+        }
+        preferences.set(Array(hiddenModelIDs), forKey: "hiddenModelIDs")
+    }
     var model: GenerationModel { ModelCatalog.model(id: modelID) ?? ModelCatalog.h3 }
     var engineAvailable: Bool { DrawThingsRunner.executable(resources: resources) != nil }
     func modelStatus(_ model: GenerationModel) -> String {
         if model.backend == .h3 { return ready ? "Installed" : "Setup needed" }
-        let root = URL(fileURLWithPath: modelsRoot)
+        let root = modelFolder(model)
         let missing = model.missingFiles(in: root)
         return missing.isEmpty ? "Installed" : "Missing \(missing.count) files"
     }
     func selectModel(_ id: String) {
+        guard ModelCatalog.model(id: id) != nil else { return }
         modelID = id
+        hiddenModelIDs.remove(id)
+        preferences.set(Array(hiddenModelIDs), forKey: "hiddenModelIDs")
         preferences.set(id, forKey: "selectedModel")
         let choice = model
         resolution = "\(choice.defaultWidth) × \(choice.defaultHeight)"
         frames = choice.defaultFrames; steps = choice.defaultSteps; guidance = choice.defaultGuidance
-        inputImage = ""
+        inputImage = ""; negativePrompt = ""; mode = "Fast · 4 steps"
     }
-    func chooseDrawThingsModels() {
+    @discardableResult func chooseDrawThingsModels() -> Bool {
         let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false
         panel.message = "Choose the folder containing your downloaded generation models."
-        if panel.runModal() == .OK, let url = panel.url { modelsRoot = url.path }
+        if panel.runModal() == .OK, let url = panel.url { modelsRoot = url.path; return true }
+        return false
     }
     func chooseInputImage() {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [.png, .jpeg, .webP, .tiff]
@@ -47,6 +92,7 @@ import H3Core
     @Published var logs = ""
     @Published var error: String?
     @Published var busy = false
+    @Published var importingModel = false
     @Published var downloading = false
     @Published var downloadStatus = ""
     @Published var downloadFraction = 0.0
@@ -71,6 +117,7 @@ import H3Core
     var logFile: FileHandle?
     var pendingLog = ""
     var activeID: UUID?
+    var importedModelsHealthy = true
     var libraryHealthy = true
     var lease: LibraryLease?
     var active: Generation? { items.first { $0.id == activeID } }
@@ -116,12 +163,18 @@ import H3Core
             let existing = "/Volumes/Fast HD/AIModels/h3-ncnn"
             if FileManager.default.fileExists(atPath: existing + "/h3/NOTICE") { modelRoot = existing }
         }
+        ModelCatalog.customModels = []
+        if libraryHealthy {
+            do { ModelCatalog.customModels = try ImportedModelStore(root: library.root).load() }
+            catch { importedModelsHealthy = false; self.error = "Could not read imported models: \(error.localizedDescription)" }
+        }
         do { items = try library.load() } catch { libraryHealthy = false; self.error = "Could not read the generation library: \(error.localizedDescription). Your files have been preserved. Repair or move generations.json in the library folder before relaunching." }
         if libraryHealthy {
             for i in items.indices where ["Generating", "Converting", "Queued"].contains(items[i].state) {
                 items[i].state = "Interrupted"; items[i].detail = "The app closed before this generation completed. Reuse its settings to try again."
             }
         }
+        hiddenModelIDs = Set(preferences.stringArray(forKey: "hiddenModelIDs") ?? [])
         selectModel(suppliedResources == nil ? (preferences.string(forKey: "selectedModel") ?? "flux2-klein") : "h3")
         selected = items.first?.id
         persist()
@@ -141,7 +194,7 @@ import H3Core
         return missing.isEmpty ? "All \(manifest.count) required files found. Use Verify to check weight hashes." : "\(missing.count) files need downloading or repair."
     }
     func reuse(_ item: Generation) {
-        modelID = item.modelID; negativePrompt = item.negativePrompt; steps = item.steps; guidance = item.guidance; inputImage = item.inputImage
+        selectModel(item.modelID); negativePrompt = item.negativePrompt; steps = item.steps; guidance = item.guidance; inputImage = item.inputImage
         prompt = item.prompt; resolution = "\(item.width) × \(item.height)"; frames = item.frames; seed = "\(item.seed)"; mode = item.mode
     }
     func append(_ raw: String) {
@@ -211,7 +264,7 @@ import H3Core
                 env["NCNN_INITIALIZE_WEIGHT_FILE"] = "1"; env["MVK_CONFIG_LOG_LEVEL"] = "1"
                 task.environment = env
             } else {
-                task = try DrawThingsRunner.makeProcess(job: job, models: URL(fileURLWithPath: modelsRoot), output: URL(fileURLWithPath: job.output), resources: resources)
+                task = try DrawThingsRunner.makeProcess(job: job, models: modelFolder(model), output: URL(fileURLWithPath: job.output), resources: resources)
             }
             task.currentDirectoryURL = folder
             logs = ""; pendingLog = ""; wasCancelled = false; activeID = job.id; selected = job.id

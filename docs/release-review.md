@@ -117,3 +117,23 @@ Prior six-model checks are in `STUD0GEN-VALIDATION.md`. They include short,
 low-step video tests with reduced Wan quality. Every model's reference workflow,
 large/high-resolution presets and longer clips are not yet validated. Model
 performance, hardware requirements and usage rights remain model-specific.
+
+## Fast save — December 3, 2026 / build 5
+
+Scope: accumulated native model-library/import work plus a 320-point right-side
+Library panel. The toolbar toggle (Command-Shift-L) remembers visibility; hiding
+it returns space to the preview. Cards constrain thumbnails/text to panel width,
+with vertical-only scrolling and overlay scroll affordances.
+
+Focused validation: 10 Swift tests passed across DrawThingsTests,
+ImportedModelsTests and ModelGuidanceTests; both MCP stdio tests passed.
+Diff whitespace, credential-pattern scan, build-shell and review-helper Python
+syntax checks passed. A signed isolated native review verified the right panel,
+collapse/restore, and importing/selecting a real PNG card without horizontal
+scrolling. Existing real imported-model generation evidence remains recorded in
+`docs/model-library.md` and ignored `output/hf-import-evidence/`.
+
+Fast defers the full suite, accumulated editorial/marketing/site review,
+notarized public packaging and website deployment. The last Full review above
+remains the freshness baseline. Local install/continuity evidence follows after
+delivery; no phone target exists.

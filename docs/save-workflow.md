@@ -50,3 +50,20 @@
 The application code is MIT; separately installed Draw Things inference is
 GPLv3 and model rights remain separate. Never bundle that external engine into
 this app's distribution without revisiting its licensing guidance.
+
+## Isolated UI review builds
+
+Use `python3 scripts/build-review-app.py --launch` for a debug UI review. It waits
+for SwiftPM, copies the executable/helper and resources into a fresh task-owned
+bundle, writes its Info.plist, signs the completed bundle, and verifies it with
+`codesign --verify --deep --strict` before permitting launch. Each invocation has
+a unique bundle path/identifier, private preferences and a separate library. It
+never replaces the installed app. This lightweight review bundle does not package
+the H3 runtime; use the full app build for H3 inference/release validation.
+
+Do not overwrite the executable or edit Info.plist/resources inside an already
+signed review bundle. A prior HF review launch on December 3, 2026 at 09:10:08
+failed before application code with `Taskgated Invalid Signature` after replacing
+a signed bundle's executable without re-signing it. Rebuild through the helper
+instead. Close only the task-owned review app before deleting its session folder
+and preferences (the JSON receipt records the exact paths and bundle ID).

@@ -208,3 +208,12 @@ Machine-local receipts, JSON requests, status records, frame reviews and probes
 are retained under `output/trailer/`; the generated jobs remain in the isolated
 `output/trailer-library/`. These checks establish actual image-to-video control
 and reference preservation, rather than a benchmark of longer or larger clips.
+
+## Imported Hugging Face models
+
+Models added through native Model setup have stable `hf-…` IDs. Run `models` and
+`schema` against the same `--library` as the app to discover them. The helper reads
+that library's `imported-models.json`; only the native app writes this registry.
+Imported recipes carry family-aware defaults, local companion paths and pinned
+source provenance. Submit an imported model ID just like a built-in ID. Keep its
+registry and model folder with the library so history/reuse can resolve the model.

@@ -36,7 +36,7 @@ final class DrawThingsTests: XCTestCase {
         let definition: [[String: Any]] = [["file": "test-model.ckpt", "name": "My local override", "version": "sdxl_base_v0.9"]]
         let custom = try JSONSerialization.data(withJSONObject: definition)
         try custom.write(to: models.appendingPathComponent("custom.json"))
-        let destination = try DrawThingsRunner.prepareModels(models: models, jobFolder: root.appendingPathComponent("job"))
+        let destination = try DrawThingsRunner.prepareModels(models: models, jobFolder: root.appendingPathComponent("job"), metadataRoot: root.appendingPathComponent("testEngineMetadata"))
         XCTAssertNotEqual(destination, models)
         XCTAssertEqual(destination.appendingPathComponent("test-model.ckpt").resolvingSymlinksInPath(), checkpoint.resolvingSymlinksInPath())
         XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("test-model.ckpt")), weight)
@@ -45,7 +45,21 @@ final class DrawThingsTests: XCTestCase {
         XCTAssertEqual(installed.first { $0["file"] as? String == "test-model.ckpt" }?["name"] as? String, "My local override")
         XCTAssertEqual(try Data(contentsOf: models.appendingPathComponent("custom.json")), custom)
         XCTAssertEqual(try Data(contentsOf: checkpoint), weight)
-        XCTAssertNoThrow(try DrawThingsRunner.prepareModels(models: models, jobFolder: root.appendingPathComponent("job")))
+        XCTAssertNoThrow(try DrawThingsRunner.prepareModels(models: models, jobFolder: root.appendingPathComponent("job"), metadataRoot: root.appendingPathComponent("testEngineMetadata")))
+    }
+
+    func testImportedModelUsesSavedSpecificationWithoutExternalMetadata() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ImportedRunnerTests-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let models = root.appendingPathComponent("models")
+        try FileManager.default.createDirectory(at: models, withIntermediateDirectories: true)
+        try Data("checkpoint".utf8).write(to: models.appendingPathComponent("new.ckpt"))
+        let specification: [[String: Any]] = [["file": "new.ckpt", "name": "Hugging Face import", "version": "v1"]]
+        let snapshot = try JSONSerialization.data(withJSONObject: specification)
+        let destination = try DrawThingsRunner.prepareModels(models: models, jobFolder: root.appendingPathComponent("job"), importedSpecification: snapshot, metadataRoot: root.appendingPathComponent("does-not-exist"))
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: destination.appendingPathComponent("custom.json"))) as? [[String: Any]])
+        XCTAssertEqual(saved.first?["name"] as? String, "Hugging Face import")
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("new.ckpt")), Data("checkpoint".utf8))
     }
 
     @MainActor func testModelSelectionResetsSettingsAndReferenceImage() throws {
@@ -63,6 +77,30 @@ final class DrawThingsTests: XCTestCase {
         XCTAssertEqual(studio.model.mediaKind, .video)
         XCTAssertEqual(studio.frames, 49)
         XCTAssertEqual(studio.steps, 8)
+    }
+
+    @MainActor func testModelRemovalPersistsAndCannotEmptyPickerOrChangeDuringGeneration() throws {
+        let (studio, root) = try StudioTests().fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        studio.selectModel("sdxl")
+        studio.setModelVisible(studio.model, visible: false)
+        XCTAssertFalse(studio.models.contains { $0.id == "sdxl" })
+        XCTAssertNotEqual(studio.modelID, "sdxl")
+        XCTAssertTrue(studio.preferences.stringArray(forKey: "hiddenModelIDs")!.contains("sdxl"))
+        studio.busy = true
+        let before = studio.models
+        studio.setModelVisible(studio.model, visible: false)
+        XCTAssertEqual(studio.models, before)
+        studio.busy = false
+        for choice in studio.models { studio.setModelVisible(choice, visible: false) }
+        XCTAssertEqual(studio.models.count, 1)
+        studio.setModelVisible(ModelCatalog.model(id: "sdxl")!, visible: true)
+        XCTAssertTrue(studio.models.contains { $0.id == "sdxl" })
+        studio.negativePrompt = "old exclusion"; studio.mode = "Base · 49 steps"
+        studio.selectModel("flux2-klein")
+        XCTAssertEqual(studio.negativePrompt, "")
+        studio.selectModel("h3")
+        XCTAssertEqual(studio.mode, "Fast · 4 steps")
     }
 
     @MainActor func testFakeImageRuntimeCompletesAndPersistsPosterWithoutVideoConversion() async throws {

@@ -69,6 +69,7 @@ func run() throws -> Int32 {
     let libraryOption = try takeOption("--library", from: &args)
     let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Stud0Gen")
     let root = libraryOption.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath).standardizedFileURL } ?? support
+    ModelCatalog.customModels = try ImportedModelStore(root: root).load()
     let store = ControlStore(root: root)
     let command = args.isEmpty ? "help" : args.removeFirst()
     if command == "help" || command == "--help" || command == "-h" { print(help); return 0 }

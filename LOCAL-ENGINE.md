@@ -42,3 +42,17 @@ does not grant rights to engine code or model weights.
 Official sources:
 - https://github.com/drawthingsai/draw-things-community
 - https://github.com/drawthingsai/draw-things-community/releases/tag/v26.1128.0
+
+## Hugging Face checkpoint imports
+
+Model setup can download pinned, SHA-256-verified public single-file safetensors
+checkpoints and invoke the installed CLI's `models import --dry-run`, followed by
+an offline conversion. The current import profiles accept standard SD 1.x and
+SDXL Base only. Missing companions are installed through an explicit `models
+ensure` action. This does not change the separately installed engine boundary.
+
+Each imported checkpoint has its own library `Models/hf-…` folder. Persistent
+recipes in `imported-models.json` include source provenance and an engine-spec
+snapshot. Imported generation builds its local model view from that snapshot,
+without reading the user's Draw Things container or community cache. See
+[model-library.md](docs/model-library.md) for import limits and storage behavior.
