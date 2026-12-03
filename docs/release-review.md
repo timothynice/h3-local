@@ -137,3 +137,17 @@ Fast defers the full suite, accumulated editorial/marketing/site review,
 notarized public packaging and website deployment. The last Full review above
 remains the freshness baseline. Local install/continuity evidence follows after
 delivery; no phone target exists.
+
+Delivery verified: Developer ID signed Stud0Gen 2.1.0 (build 5), source
+`642ec092c950c0cbb184cfcfe0b33668f0bedca8`, installed at
+`/Applications/Stud0Gen.app`; strict nested signature verification passed.
+Ordinary relaunch restored the original `.library.lock` under Application Support,
+with unchanged history SHA-256, all three original IDs and one output. Model
+paths/selection and license preference matched the pre-install backup. Collapse
+persisted through quit/relaunch; the panel was restored open afterward. Native
+video preview, wrapped card prompts, vertical overlay scrolling and control doctor
+were healthy. Recoverable app, library and preferences backup:
+`~/Library/Application Support/Stud0Gen Backups/20261203-143215-pre-build5`.
+Task-owned review app/library/preferences were removed after graceful shutdown.
+The existing Vercel project's Git link was verified absent before pushing main;
+no public deployment was performed.
