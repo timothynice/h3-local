@@ -1,0 +1,21 @@
+diff --git a/src/platform.h.in b/src/platform.h.in
+index 5191d6d7..3f90615f 100644
+--- a/src/platform.h.in
++++ b/src/platform.h.in
+@@ -604,6 +604,16 @@ public:
+             allocated_size += allocation.fst_bytesalloc;
+         }
+         if (ftruncate(fd, (off_t)end) != 0) return -1;
++        // Opt-in diagnostic for ExFAT valid-data-length behavior. Commit the
++        // newly extended range through ordinary I/O before writing shared maps.
++        if (getenv("NCNN_INITIALIZE_WEIGHT_FILE") && end)
++        {
++            const char zero = 0;
++            ssize_t written;
++            do { written = pwrite(fd, &zero, 1, (off_t)(end - 1)); }
++            while (written < 0 && errno == EINTR);
++            if (written != 1) return -1;
++        }
+ #else
+         // use explicit large-file apis without changing feature-test macros
+ #if !defined __ANDROID__ && !defined __USE_LARGEFILE64

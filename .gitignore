@@ -1,0 +1,9 @@
+.build/
+release/
+vendor/
+.DS_Store
+website/.vercel/
+website/public/downloads/
+evidence/
+.playwright/
+output/playwright/

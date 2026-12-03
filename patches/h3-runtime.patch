@@ -1,0 +1,168 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index a5294e4..bba22bf 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -73,6 +73,10 @@ endif()
+ target_compile_options(h3-ncnn-vulkan PRIVATE ${h3_cxx_options})
+ 
+ include(deps_ncnn.cmake)
++add_executable(h3-stage-probe stage_probe.cpp h3ffn.cpp)
++target_include_directories(h3-stage-probe PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/ncnn/src/layer)
++target_compile_features(h3-stage-probe PRIVATE cxx_std_17)
++target_link_libraries(h3-stage-probe PRIVATE ncnn)
+ include(deps_codec.cmake)
+ find_package(Threads REQUIRED)
+ target_link_libraries(h3-ncnn-vulkan PRIVATE ncnn ${DEPS_CODEC_LIBRARIES} Threads::Threads)
+diff --git a/src/models.cpp b/src/models.cpp
+index 34871dc..79e491d 100644
+--- a/src/models.cpp
++++ b/src/models.cpp
+@@ -15,6 +15,8 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <filesystem>
++#include <cmath>
++#include <fstream>
+ 
+ namespace h3
+ {
+@@ -145,6 +147,7 @@ ncnn::Net* H3ModelSet::prepare(std::string& error, Component component)
+     }
+     net->opt.use_vulkan_compute = true;
+     net->opt.use_subgroup_ops = net->opt.use_subgroup_ops && model_subgroup_ops(component, device());
++    if (std::getenv("H3_DISABLE_SUBGROUPS")) net->opt.use_subgroup_ops = false;
+     net->opt.use_fp16_packed = false;
+     net->opt.use_fp16_storage = false;
+     net->opt.use_fp16_arithmetic = false;
+@@ -276,6 +279,33 @@ ncnn::Mat unpack_float32(std::string& error, const ncnn::Mat& value)
+ bool run_model(std::string& error, const ncnn::Net& net, const std::vector<ModelInput>& inputs,
+     const std::vector<const char*>& names, std::vector<ncnn::Mat>& outputs, bool active_only)
+ {
++    static int trace_call = std::getenv("H3_TRACE_FIRST_CALL") ? std::atoi(std::getenv("H3_TRACE_FIRST_CALL")) : 0;
++    const int call = trace_call++;
++    const char* trace_directory = std::getenv("H3_TRACE_DIR");
++    auto trace = [&](const char* name, const ncnn::Mat& value, bool save) {
++        if (!trace_directory) return;
++        std::filesystem::create_directories(trace_directory);
++        const std::string base = std::string(trace_directory) + "/" + std::to_string(call) + "-" + name;
++        std::ofstream meta(base + ".shape");
++        meta << value.dims << " " << value.w << " " << value.h << " " << value.d << " " << value.c
++             << " " << value.elemsize << " " << value.elempack << " " << value.total() << "\n";
++        if (save) {
++            FILE* f = std::fopen((base + ".bin").c_str(), "wb");
++            if (f) { std::fwrite(value.data, value.elemsize, value.total(), f); std::fclose(f); }
++        }
++        ncnn::Mat fp32;
++        if (value.elembits() == 16) ncnn::cast_bfloat16_to_float32(value, fp32);
++        else fp32 = value;
++        const float* p = fp32; double sum=0,sq=0;size_t bad=0;float maximum=0;
++        for(size_t i=0;i<fp32.total();++i) {
++            if(!std::isfinite(p[i])) {++bad;continue;}
++            sum+=p[i];sq+=double(p[i])*p[i];maximum=std::max(maximum,std::fabs(p[i]));
++        }
++        std::fprintf(stderr,"TRACE %d %s n=%zu mean=%g rms=%g max=%g nonfinite=%zu\n",call,name,fp32.total(),sum/fp32.total(),std::sqrt(sq/fp32.total()),maximum,bad);
++    };
++    // Save all inputs to the text encoder and first denoising forward for replay.
++    if (trace_directory && call < 2)
++        for (const auto& input : inputs) trace(input.name, input.value, true);
+     const auto* device = net.vulkan_device();
+     VulkanWorkspace workspace(device);
+     ncnn::Option raw_upload = net.opt;
+@@ -335,6 +365,7 @@ bool run_model(std::string& error, const ncnn::Net& net, const std::vector<Model
+         outputs.push_back(unpack_float32(error, value));
+         if (outputs.back().empty())
+             return false;
++        trace(name, outputs.back(), call < 2);
+     }
+     return true;
+ }
+diff --git a/src/pipeline.cpp b/src/pipeline.cpp
+index 3192353..4091fc0 100644
+--- a/src/pipeline.cpp
++++ b/src/pipeline.cpp
+@@ -285,6 +285,11 @@ bool sample_clip(std::string& error, H3ModelSet& models, Component component, Mo
+             euler_step(audio.row(audio_start), audio_velocity.row(audio_velocity.h - generated_audio),
+                 (size_t)audio.w * generated_audio, audio_sigmas[i], audio_sigmas[i + 1]);
+             std::fprintf(stderr, "DiT %d/%d %.2f s\n", i + 1, (int)video_sigmas.size() - 1, elapsed_seconds(step));
++            const char* diagnostic_steps = std::getenv("H3_MAX_STEPS");
++            if (diagnostic_steps && i + 1 >= std::atoi(diagnostic_steps)) {
++                error = "intentional diagnostic stop after captured denoising forward";
++                return false;
++            }
+         }
+     }
+     layout = {};
+diff --git a/src/runtime.cpp b/src/runtime.cpp
+index 63f6e72..8a208e1 100644
+--- a/src/runtime.cpp
++++ b/src/runtime.cpp
+@@ -170,7 +170,18 @@ uint64_t available_ram(std::string& error)
+         && host_statistics64(host, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&stats), &count) == KERN_SUCCESS;
+     mach_port_deallocate(mach_task_self(), host);
+     if (ok)
++    {
++        // An opt-in local diagnostic accounts for clean file cache, which macOS
++        // can reclaim. The upstream free+half-inactive heuristic can count a
++        // recently read model against the next model's budget twice.
++        if (std::getenv("H3_RECLAIM_FILE_CACHE"))
++        {
++            const uint64_t reclaimable = static_cast<uint64_t>(stats.free_count + stats.external_page_count) * page;
++            const uint64_t reserve = 4ull * 1024 * 1024 * 1024;
++            return reclaimable > reserve ? reclaimable - reserve : 0;
++        }
+         return static_cast<uint64_t>(stats.free_count + stats.inactive_count / 2) * page;
++    }
+ #elif defined(__linux__)
+     std::ifstream file("/proc/meminfo");
+     std::string key, unit;
+diff --git a/src/text_encoder.cpp b/src/text_encoder.cpp
+index d73e239..7ac588f 100644
+--- a/src/text_encoder.cpp
++++ b/src/text_encoder.cpp
+@@ -102,6 +102,46 @@ ncnn::Mat TextEncoder::encode(std::string& error, const ncnn::Mat& ids,
+     if (!error.empty())
+         return {};
+ 
++    if (const char* prefix = std::getenv("H3_TEXT_CACHE_PREFIX"))
++    {
++        // Reuse a captured encoding only when the complete token embedding
++        // input is identical. Multimodal conditioning is intentionally excluded.
++        const size_t bytes = hidden.total() * hidden.elemsize;
++        std::vector<char> expected(bytes);
++        std::ifstream in(std::string(prefix) + "-embeddings.bin", std::ios::binary);
++        if (!vision.empty() || !in.read(expected.data(), bytes)
++            || in.peek() != std::char_traits<char>::eof()
++            || std::memcmp(expected.data(), hidden.data, bytes))
++        {
++            error = "cached text conditioning does not match these token embeddings";
++            return {};
++        }
++        int dims,w,h,d,c,pack; size_t elemsize,total;
++        std::ifstream shape(std::string(prefix) + "-out0.shape");
++        if (!(shape >> dims >> w >> h >> d >> c >> elemsize >> pack >> total)
++            || dims != 2 || w != 5120 || h != count || elemsize != 4 || pack != 1 || total != size_t(w)*h)
++        {
++            error = "cached text conditioning has an invalid shape";
++            return {};
++        }
++        ncnn::Mat cached(w,h);
++        std::ifstream data(std::string(prefix) + "-out0.bin", std::ios::binary);
++        if (cached.empty() || !data.read(static_cast<char*>(cached.data),total*4)
++            || data.peek() != std::char_traits<char>::eof())
++        {
++            error = "cached text conditioning is incomplete";
++            return {};
++        }
++        const float* values=cached;
++        for(size_t i=0;i<total;i++)if(!std::isfinite(values[i]))
++        {
++            error = "cached text conditioning contains nonfinite values";
++            return {};
++        }
++        std::fprintf(stderr,"Reusing captured text conditioning after exact token-embedding verification\n");
++        return cached;
++    }
++
+     size_t visual_row = 0;
+     for (const auto& block : vision)
+     {

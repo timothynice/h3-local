@@ -1,0 +1,3 @@
+MiniMax H3 is licensed under the MiniMax H3 Community License Agreement, Copyright © 2026 MiniMax. All Rights Reserved.
+
+This distribution contains files modified for h3-ncnn-vulkan. The .ncnn.param and .ncnn.bin files use converted ncnn graphs and weights, the processor text files are converted tokenizer data, and dit/pi-h3.safetensors contains parameters repackaged from Lakonik/pi-H3 for the ncnn runtime.
