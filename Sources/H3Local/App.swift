@@ -51,13 +51,6 @@ struct ContentView: View {
                 Spacer()
                 Label(studio.busy ? "Generating locally" : "Local workspace", systemImage: studio.busy ? "circle.dotted" : "circle.fill")
                     .font(Studi0Theme.font(size: 11)).foregroundStyle(accent)
-                Button { libraryVisible.toggle() } label: {
-                    Label(libraryVisible ? "Hide library" : "Show library", systemImage: "sidebar.right")
-                }
-                .help(libraryVisible ? "Hide library (⌘⇧L)" : "Show library (⌘⇧L)")
-                .keyboardShortcut("l", modifiers: [.command, .shift])
-                .accessibilityIdentifier("toggleLibrary")
-                .accessibilityValue(libraryVisible ? "Expanded" : "Collapsed")
                 Button { studio.credits = true } label: { Image(systemName: "info.circle") }.help("Credits and licenses")
                 Button { studio.setup = true } label: { Label("Model setup", systemImage: "externaldrive") }.accessibilityIdentifier("setupButton")
             }.buttonStyle(Studi0ButtonStyle()).padding(.horizontal, 24).padding(.top, 30).padding(.bottom, 19)
@@ -109,9 +102,13 @@ struct ContentView: View {
                         }.frame(height: 145).background(.black.opacity(0.3)).clipShape(RoundedRectangle(cornerRadius: 10))
                     }
                 }.padding(26).frame(maxWidth: .infinity)
+                Divider()
                 if libraryVisible {
-                    Divider()
                     library.frame(width: 320).background(Studi0Theme.sidebar)
+                } else {
+                    libraryToggle
+                        .frame(width: 44)
+                        .background(Studi0Theme.sidebar)
                 }
             }
             Divider()
@@ -128,9 +125,33 @@ struct ContentView: View {
                 Button("Move to Trash", role: .destructive) { if let job = deleteCandidate { studio.remove(job) }; deleteCandidate = nil }
             }
     }
+    var libraryToggle: some View {
+        Button { libraryVisible.toggle() } label: {
+            VStack(spacing: 0) {
+                Image(systemName: libraryVisible ? "chevron.right" : "chevron.left")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 24, height: 24)
+                if !libraryVisible { Spacer(minLength: 0) }
+            }
+            .padding(.top, libraryVisible ? 0 : 12)
+            .frame(maxWidth: .infinity, maxHeight: libraryVisible ? nil : .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(Studi0ButtonStyle())
+        .help(libraryVisible ? "Collapse library (⌘⇧L)" : "Expand library (⌘⇧L)")
+        .keyboardShortcut("l", modifiers: [.command, .shift])
+        .accessibilityLabel(libraryVisible ? "Collapse library" : "Expand library")
+        .accessibilityIdentifier("toggleLibrary")
+        .accessibilityValue(libraryVisible ? "Expanded" : "Collapsed")
+    }
     var library: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack { Text("LIBRARY").font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary); Spacer(); Text("\(studio.items.count)").font(.caption).foregroundStyle(.secondary) }
+            HStack {
+                Text("LIBRARY").font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary)
+                Spacer()
+                Text("\(studio.items.count)").font(.caption).foregroundStyle(.secondary)
+                libraryToggle.fixedSize()
+            }
             Button { studio.selected = nil } label: { Label("New generation", systemImage: "plus").frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4) }.accessibilityIdentifier("newGeneration")
             Studi0Field(placeholder: "Search generations", text: $studio.search).font(Studi0Theme.font(size: 11))
             GeometryReader { libraryGeometry in
